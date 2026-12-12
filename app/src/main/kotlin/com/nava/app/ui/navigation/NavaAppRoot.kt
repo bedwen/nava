@@ -170,7 +170,8 @@ fun NavaAppRoot(
                         },
                         onStatusPillClick = {
                             isHudVisible = !isHudVisible
-                        }
+                        },
+                        isHudVisible = isHudVisible
                     )
                 }
             },

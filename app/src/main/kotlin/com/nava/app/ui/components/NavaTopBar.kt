@@ -23,8 +23,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,9 +55,11 @@ fun NavaTopBar(
     onSettingsClick: () -> Unit,
     onStatusPillClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isStatusActive: Boolean = false
+    isStatusActive: Boolean = false,
+    isHudVisible: Boolean = false
 ) {
     val extendedColors = NavaThemeExtras.colors
+    val readyLabel = stringResource(R.string.topbar_status_ready)
     val hudToggleDesc = stringResource(R.string.topbar_hud_toggle)
 
     Surface(
@@ -162,10 +168,13 @@ fun NavaTopBar(
                     }
 
                     Surface(
+                        onClick = onStatusPillClick,
                         shape = RoundedCornerShape(18.dp),
                         color = extendedColors.bgLinen,
-                        modifier = Modifier.semantics {
-                            contentDescription = hudToggleDesc
+                        modifier = Modifier.semantics(mergeDescendants = true) {
+                            contentDescription = "$readyLabel, $hudToggleDesc"
+                            role = Role.Button
+                            toggleableState = ToggleableState(isHudVisible)
                         }
                     ) {
                         Row(
@@ -186,7 +195,7 @@ fun NavaTopBar(
                                     )
                             )
                             Text(
-                                text = stringResource(R.string.topbar_status_ready),
+                                text = readyLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = extendedColors.inkSecondary,
