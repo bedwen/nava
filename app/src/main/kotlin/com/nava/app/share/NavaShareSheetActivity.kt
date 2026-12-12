@@ -519,7 +519,7 @@ private fun ShareExtractedDraftConfirmationCard(
                     enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.trustNavy,
-                        contentColor = colors.bgPaper
+                        contentColor = colors.onTrustNavy
                     ),
                     modifier = Modifier.weight(1f)
                 ) {

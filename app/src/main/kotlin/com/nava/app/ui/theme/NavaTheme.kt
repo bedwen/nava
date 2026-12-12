@@ -73,13 +73,17 @@ data class NavaExtendedColors(
     val inkSecondary: Color,
     val inkMuted: Color,
     val trustNavy: Color,
+    val onTrustNavy: Color,
     val trustNavyTint: Color,
     val verifiedForest: Color,
+    val onVerifiedForest: Color,
     val verifiedMint: Color,
     val untrustedAccent: Color,
+    val onUntrustedAccent: Color,
     val untrustedSurface: Color,
     val alertCrimson: Color,
     val alertCrimsonSurface: Color,
+    val accentOnSurface: Color,
     val navIndicator: Color
 )
 
@@ -92,13 +96,17 @@ val LightNavaExtendedColors = NavaExtendedColors(
     inkSecondary = NavaColors.InkSecondary,
     inkMuted = NavaColors.InkMuted,
     trustNavy = NavaColors.TrustNavy,
+    onTrustNavy = Color.White,
     trustNavyTint = NavaColors.CalmCobalt,
     verifiedForest = NavaColors.VerifiedForest,
+    onVerifiedForest = Color.White,
     verifiedMint = NavaColors.VerifiedMint,
     untrustedAccent = NavaColors.UntrustedAmber,
+    onUntrustedAccent = Color.White,
     untrustedSurface = NavaColors.UntrustedBg,
     alertCrimson = NavaColors.AlertCrimsonLight,
     alertCrimsonSurface = NavaColors.AlertCrimsonBgLight,
+    accentOnSurface = NavaColors.TrustNavy,
     navIndicator = Color(0xFFE7EDF4)
 )
 
@@ -111,13 +119,17 @@ val DarkNavaExtendedColors = NavaExtendedColors(
     inkSecondary = NavaColors.InkSecondaryDark,
     inkMuted = NavaColors.InkMutedDark,
     trustNavy = NavaColors.TrustNavyDark,
+    onTrustNavy = NavaColors.InkPrimaryDark,
     trustNavyTint = NavaColors.TrustNavyTintDark,
     verifiedForest = NavaColors.VerifiedForestDark,
+    onVerifiedForest = NavaColors.BgPaperDark,
     verifiedMint = NavaColors.VerifiedMintDark,
     untrustedAccent = NavaColors.UntrustedAmberDark,
+    onUntrustedAccent = NavaColors.BgPaperDark,
     untrustedSurface = NavaColors.UntrustedBgDark,
     alertCrimson = NavaColors.AlertCrimsonDark,
     alertCrimsonSurface = NavaColors.AlertCrimsonBgDark,
+    accentOnSurface = NavaColors.TrustNavyTintDark,
     navIndicator = Color(0xFF223042)
 )
 

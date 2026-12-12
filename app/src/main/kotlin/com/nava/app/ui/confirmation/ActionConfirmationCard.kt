@@ -454,7 +454,11 @@ fun ActionConfirmationCard(
                         } else {
                             colors.trustNavy
                         },
-                        contentColor = Color.White
+                        contentColor = if (model.requiresBiometric) {
+                            colors.onVerifiedForest
+                        } else {
+                            colors.onTrustNavy
+                        }
                     )
                 ) {
                     Text(text = stringResource(R.string.confirm_button_approve))
