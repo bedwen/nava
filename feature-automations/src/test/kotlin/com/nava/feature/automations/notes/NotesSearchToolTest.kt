@@ -374,4 +374,48 @@ class NotesSearchToolTest {
         assertEquals(NotesSearchTool.MAX_SEMANTIC_SCAN_NOTES, candidatesReceived)
         assertEquals(50, candidatesReceived)
     }
+
+    @Test
+    fun unattendedBackgroundRequiresConfirmationWhenNotesDataReadIsPromptCard() = runBlocking {
+        val storage = FakeSearchNoteStorage(listOf(sampleHit(1)))
+        val permissions = FakePermissionEvaluator(notesDataReadLevel = ConfirmationLevel.PROMPT_CARD)
+        val auditLog = FakeAuditLog()
+        val tool = NotesSearchTool(storage, permissions, auditLog)
+
+        val result = tool.execute(unattendedContext(), queryArgs("budget"))
+
+        assertTrue("Expected ConfirmationRequired, got $result", result is ToolResult.ConfirmationRequired)
+        val confirmation = result as ToolResult.ConfirmationRequired
+        assertFalse(confirmation.requiresBiometric)
+        assertEquals(AutomationToolNames.NOTES_SEARCH, confirmation.pendingToolName)
+        assertEquals(ToolTargetIds.NOTES, confirmation.targetId)
+        assertEquals(MessageKey.ACTION_CONFIRMATION_REQUIRED, confirmation.message.key)
+        assertEquals("budget", confirmation.canonicalArguments["query"]?.value)
+        assertEquals(0, storage.searchCallCount)
+        assertEquals(1, auditLog.entries.size)
+        assertEquals("REQUIRES_CONFIRMATION", auditLog.entries.single().decision)
+        assertEquals(ToolTargetIds.NOTES, auditLog.entries.single().targetId)
+    }
+
+    @Test
+    fun unattendedBackgroundRequiresBiometricWhenNotesDataReadIsBiometric() = runBlocking {
+        val storage = FakeSearchNoteStorage(listOf(sampleHit(1)))
+        val permissions = FakePermissionEvaluator(notesDataReadLevel = ConfirmationLevel.BIOMETRIC)
+        val auditLog = FakeAuditLog()
+        val tool = NotesSearchTool(storage, permissions, auditLog)
+
+        val result = tool.execute(unattendedContext(), queryArgs("secret"))
+
+        assertTrue("Expected ConfirmationRequired, got $result", result is ToolResult.ConfirmationRequired)
+        val confirmation = result as ToolResult.ConfirmationRequired
+        assertTrue(confirmation.requiresBiometric)
+        assertEquals(AutomationToolNames.NOTES_SEARCH, confirmation.pendingToolName)
+        assertEquals(ToolTargetIds.NOTES, confirmation.targetId)
+        assertEquals(MessageKey.ACTION_BIOMETRIC_REQUIRED, confirmation.message.key)
+        assertEquals("secret", confirmation.canonicalArguments["query"]?.value)
+        assertEquals(0, storage.searchCallCount)
+        assertEquals(1, auditLog.entries.size)
+        assertEquals("REQUIRES_BIOMETRIC", auditLog.entries.single().decision)
+        assertEquals(ToolTargetIds.NOTES, auditLog.entries.single().targetId)
+    }
 }

@@ -52,6 +52,7 @@ object AutomationToolNames {
     // Proactive Notification Watchers (Zero-Battery Passive Alerts)
     const val CREATE_NOTIFICATION_WATCHER: String = "create_notification_watcher"
     const val MANAGE_NOTIFICATION_WATCHERS: String = "manage_notification_watchers"
+    const val MODIFY_NOTIFICATION_WATCHER: String = "modify_notification_watcher"
 
     // Personal memory
     const val REMEMBER_FACT: String = "remember_fact"
@@ -75,6 +76,7 @@ object AutomationToolNames {
         DIAL_CALL,
         LAUNCH_APP,
         MANAGE_NOTIFICATION_WATCHERS,
+        MODIFY_NOTIFICATION_WATCHER,
         NOTES_CREATE,
         NOTES_DELETE,
         NOTES_READ,

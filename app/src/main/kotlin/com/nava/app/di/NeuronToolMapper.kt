@@ -46,6 +46,7 @@ object NeuronToolMapper {
         AutomationToolNames.SUMMARIZE_NOTIFICATIONS to NeuronNodeId.MESSAGES,
         AutomationToolNames.CREATE_NOTIFICATION_WATCHER to NeuronNodeId.MESSAGES,
         AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS to NeuronNodeId.MESSAGES,
+        AutomationToolNames.MODIFY_NOTIFICATION_WATCHER to NeuronNodeId.MESSAGES,
         AutomationToolNames.DAILY_BRIEFING to NeuronNodeId.MESSAGES,
 
         // Device Audio / DND / App Launch

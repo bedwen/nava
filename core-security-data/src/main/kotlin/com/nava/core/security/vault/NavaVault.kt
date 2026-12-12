@@ -2,7 +2,10 @@ package com.nava.core.security.vault
 
 import androidx.biometric.BiometricPrompt
 import com.nava.core.security.crypto.AesGcmCryptoEngine
+import com.nava.core.security.crypto.AndroidKeystoreKeyProvider
 import com.nava.core.security.crypto.CryptoKeyProvider
+import com.nava.core.security.crypto.KeyAliases
+import com.nava.core.security.crypto.KeyUnavailability
 import com.nava.core.security.crypto.SecureMemory
 import com.nava.domain.security.VaultPort
 import java.io.File
@@ -65,19 +68,28 @@ class NavaVault(
             val biometricKey = keyProvider.getOrCreateVaultBiometricKey()
             val dekFile = File(vaultDir, DEK_FILE_NAME)
             val cipher = Cipher.getInstance(AesGcmCryptoEngine.TRANSFORMATION)
-            if (!dekFile.exists()) {
-                cipher.init(Cipher.ENCRYPT_MODE, biometricKey)
-            } else {
-                val dekBlob = dekFile.readBytes()
-                if (dekBlob.size < AesGcmCryptoEngine.MIN_BLOB_BYTES) {
-                    throw SecurityException("Corrupted vault DEK envelope")
+            try {
+                if (!dekFile.exists()) {
+                    cipher.init(Cipher.ENCRYPT_MODE, biometricKey)
+                } else {
+                    val dekBlob = dekFile.readBytes()
+                    if (dekBlob.size < AesGcmCryptoEngine.MIN_BLOB_BYTES) {
+                        throw SecurityException("Corrupted vault DEK envelope")
+                    }
+                    val iv = dekBlob.copyOfRange(0, AesGcmCryptoEngine.IV_LENGTH_BYTES)
+                    cipher.init(
+                        Cipher.DECRYPT_MODE,
+                        biometricKey,
+                        GCMParameterSpec(AesGcmCryptoEngine.TAG_LENGTH_BITS, iv)
+                    )
                 }
-                val iv = dekBlob.copyOfRange(0, AesGcmCryptoEngine.IV_LENGTH_BYTES)
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    biometricKey,
-                    GCMParameterSpec(AesGcmCryptoEngine.TAG_LENGTH_BITS, iv)
-                )
+            } catch (e: Throwable) {
+                if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                    (keyProvider as? AndroidKeystoreKeyProvider)?.invalidateCachedKey(
+                        KeyAliases.VAULT_BIOMETRIC_KEY
+                    )
+                }
+                throw e
             }
             cipher
         }

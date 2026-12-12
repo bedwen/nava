@@ -256,9 +256,10 @@ class NotificationWatcherEngine(
 }
 
 /**
- * Factory creating the two orthogonal proactive watcher tools:
+ * Factory creating the three orthogonal proactive watcher tools:
  * - [CreateNotificationWatcherTool] (`create_notification_watcher`, `CREATE_DRAFT`)
  * - [ManageNotificationWatchersTool] (`manage_notification_watchers`, `DATA_READ`)
+ * - [ModifyNotificationWatcherTool] (`modify_notification_watcher`, `MODIFY_DELETE_SEND`)
  */
 object NotificationWatcherTools {
     fun createAll(
@@ -267,7 +268,8 @@ object NotificationWatcherTools {
         clockMs: () -> Long = System::currentTimeMillis
     ): List<NavaTool> = listOf(
         CreateNotificationWatcherTool(watcherPort, auditLog, clockMs),
-        ManageNotificationWatchersTool(watcherPort, auditLog, clockMs)
+        ManageNotificationWatchersTool(watcherPort, auditLog, clockMs),
+        ModifyNotificationWatcherTool(watcherPort, auditLog, clockMs)
     )
 }
 
@@ -409,7 +411,9 @@ class CreateNotificationWatcherTool(
 }
 
 /**
- * [NavaTool] listing, pausing, resuming, or deleting saved [NotificationWatcher] rules.
+ * Read-only [NavaTool] listing saved [NotificationWatcher] rules (`DATA_READ`).
+ * Mutating operations (`PAUSE`, `RESUME`, `DELETE`) are handled exclusively by
+ * [ModifyNotificationWatcherTool] under [AtomicCapability.MODIFY_DELETE_SEND].
  */
 class ManageNotificationWatchersTool(
     private val watcherPort: NotificationWatcherPort,
@@ -420,21 +424,14 @@ class ManageNotificationWatchersTool(
     override val metadata: ToolMetadata = ToolMetadata(
         name = AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
         displayNameKey = "tool_manage_notification_watchers",
-        description = "Lists, pauses, resumes, or deletes proactive notification watchers.",
+        description = "Lists saved proactive notification watchers (read-only).",
         category = ToolCategory.COMMUNICATION,
         requiredCapability = AtomicCapability.DATA_READ,
         schemaVersion = 1,
         fields = listOf(
             ToolSchemaField(
                 name = "operation",
-                description = "Operation to perform: LIST, DELETE, PAUSE, or RESUME",
-                required = false,
-                slotKind = SensitiveSlotKind.TEXT_BODY,
-                valueType = SlotValueType.STRING
-            ),
-            ToolSchemaField(
-                name = "watcher_id",
-                description = "Optional watcher ID or label to delete, pause, or resume",
+                description = "Read-only operation: LIST (default). Mutating operations are rejected.",
                 required = false,
                 slotKind = SensitiveSlotKind.TEXT_BODY,
                 valueType = SlotValueType.STRING
@@ -450,42 +447,107 @@ class ManageNotificationWatchersTool(
         val now = clockMs()
         val op = ToolArgumentReader.getString(arguments, "operation")?.value
             ?.trim()?.uppercase(Locale.US) ?: "LIST"
-        val query = ToolArgumentReader.getString(arguments, "watcher_id")?.value?.trim()
 
-        if (op == "LIST" || query.isNullOrBlank()) {
-            val all = watcherPort.listWatchers()
-            val summary = all.joinToString("\n") { w ->
-                val stateTag = if (w.enabled) "ON" else "OFF"
-                val criteria = buildList {
-                    if (w.senderFilter != null) add(w.senderFilter!!)
-                    if (w.keywords.isNotEmpty()) add(w.keywords.joinToString(", "))
-                    if (w.packageFilter != null) add(w.packageFilter!!)
-                }.joinToString(" / ")
-                "- [$stateTag] ${w.label}" + if (criteria.isNotEmpty()) " ($criteria)" else ""
-            }
-            auditLog.record(
-                AuditLogEntry(
-                    timestampEpochMs = now,
-                    toolName = metadata.name,
-                    targetId = ToolTargetIds.NOTIFICATIONS,
-                    actionSummary = "Listed ${all.size} notification watchers",
-                    provenance = DataProvenance.USER_UTTERANCE,
-                    decision = "SUCCESS"
-                )
-            )
-            return ToolResult.Success(
-                message = UserMessage(
-                    key = MessageKey.ACTION_WATCHERS_LISTED,
-                    args = listOf(MessageArg.Number(all.size.toLong()))
-                ),
-                outputValues = mapOf(
-                    "count" to all.size.toString(),
-                    "summary" to summary
-                ),
-                outputProvenance = DataProvenance.SYSTEM
+        if (op != "LIST") {
+            return ToolArgumentReader.invalidArgumentsFailure(
+                "Unsupported read-only watcher operation: $op"
             )
         }
 
+        val all = watcherPort.listWatchers()
+        val summary = all.joinToString("\n") { w ->
+            val stateTag = if (w.enabled) "ON" else "OFF"
+            val criteria = buildList {
+                if (w.senderFilter != null) add(w.senderFilter!!)
+                if (w.keywords.isNotEmpty()) add(w.keywords.joinToString(", "))
+                if (w.packageFilter != null) add(w.packageFilter!!)
+            }.joinToString(" / ")
+            "- [$stateTag] ${w.label}" + if (criteria.isNotEmpty()) " ($criteria)" else ""
+        }
+        auditLog.record(
+            AuditLogEntry(
+                timestampEpochMs = now,
+                toolName = metadata.name,
+                targetId = ToolTargetIds.NOTIFICATIONS,
+                actionSummary = "Listed ${all.size} notification watchers",
+                provenance = DataProvenance.USER_UTTERANCE,
+                decision = "SUCCESS"
+            )
+        )
+        return ToolResult.Success(
+            message = UserMessage(
+                key = MessageKey.ACTION_WATCHERS_LISTED,
+                args = listOf(MessageArg.Number(all.size.toLong()))
+            ),
+            outputValues = mapOf(
+                "count" to all.size.toString(),
+                "summary" to summary
+            ),
+            outputProvenance = DataProvenance.SYSTEM
+        )
+    }
+}
+
+/**
+ * Mutating [NavaTool] pausing, resuming, or deleting saved [NotificationWatcher] rules.
+ * Declares [AtomicCapability.MODIFY_DELETE_SEND] and `supportsUnattendedRule = false` so
+ * `SecurityFirewall` enforces Default-Deny and mandatory confirmation/biometric gates.
+ */
+class ModifyNotificationWatcherTool(
+    private val watcherPort: NotificationWatcherPort,
+    private val auditLog: AuditLogPort,
+    private val clockMs: () -> Long = System::currentTimeMillis
+) : NavaTool {
+
+    override val metadata: ToolMetadata = ToolMetadata(
+        name = AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+        displayNameKey = "tool_modify_notification_watcher",
+        description = "Pauses, resumes, or deletes a saved proactive notification watcher.",
+        category = ToolCategory.COMMUNICATION,
+        requiredCapability = AtomicCapability.MODIFY_DELETE_SEND,
+        schemaVersion = 1,
+        fields = listOf(
+            ToolSchemaField(
+                name = "operation",
+                description = "Mutating operation to perform: PAUSE, RESUME, or DELETE",
+                required = true,
+                slotKind = SensitiveSlotKind.TEXT_BODY,
+                valueType = SlotValueType.STRING
+            ),
+            ToolSchemaField(
+                name = "watcher_id",
+                description = "Watcher ID or label to pause, resume, or delete",
+                required = true,
+                slotKind = SensitiveSlotKind.TEXT_BODY,
+                valueType = SlotValueType.STRING
+            )
+        ),
+        supportsUnattendedRule = false
+    )
+
+    override suspend fun execute(
+        context: ToolExecutionContext,
+        arguments: Map<String, Tainted<SlotValueAst>>
+    ): ToolResult {
+        if (context.isUnattendedBackground) {
+            return ToolArgumentReader.securityFailure("UNATTENDED_EXECUTION_DENIED")
+        }
+        if (ToolArgumentReader.hasUntrustedArgument(arguments) && !context.isUserConfirmed) {
+            return ToolArgumentReader.securityFailure("UNTRUSTED_WATCHER_CONFIRMATION_REQUIRED")
+        }
+
+        val op = ToolArgumentReader.getString(arguments, "operation")?.value
+            ?.trim()?.uppercase(Locale.US)
+            ?: return ToolArgumentReader.invalidArgumentsFailure("operation")
+        val query = ToolArgumentReader.getString(arguments, "watcher_id")?.value?.trim()
+            ?: return ToolArgumentReader.invalidArgumentsFailure("watcher_id")
+
+        if (op !in SUPPORTED_OPERATIONS) {
+            return ToolArgumentReader.invalidArgumentsFailure("Unsupported watcher operation: $op")
+        }
+
+        val now = clockMs()
+        val provenance = ToolArgumentReader.worstProvenance(arguments)
         val all = watcherPort.listWatchers()
         val foldedQuery = NotificationWatcherMatcher.fold(query)
         val matched = all.firstOrNull { it.watcherId == query }
@@ -501,7 +563,7 @@ class ManageNotificationWatchersTool(
                         toolName = metadata.name,
                         targetId = ToolTargetIds.NOTIFICATIONS,
                         actionSummary = "Deleted notification watcher ${matched.watcherId}",
-                        provenance = DataProvenance.USER_UTTERANCE,
+                        provenance = provenance,
                         decision = "SUCCESS"
                     )
                 )
@@ -517,6 +579,16 @@ class ManageNotificationWatchersTool(
 
             "PAUSE", "DISABLE" -> {
                 watcherPort.setWatcherEnabled(matched.watcherId, false)
+                auditLog.record(
+                    AuditLogEntry(
+                        timestampEpochMs = now,
+                        toolName = metadata.name,
+                        targetId = ToolTargetIds.NOTIFICATIONS,
+                        actionSummary = "Paused notification watcher ${matched.watcherId}",
+                        provenance = provenance,
+                        decision = "SUCCESS"
+                    )
+                )
                 ToolResult.Success(
                     message = UserMessage(
                         key = MessageKey.ACTION_WATCHERS_LISTED,
@@ -529,6 +601,16 @@ class ManageNotificationWatchersTool(
 
             "RESUME", "ENABLE" -> {
                 watcherPort.setWatcherEnabled(matched.watcherId, true)
+                auditLog.record(
+                    AuditLogEntry(
+                        timestampEpochMs = now,
+                        toolName = metadata.name,
+                        targetId = ToolTargetIds.NOTIFICATIONS,
+                        actionSummary = "Resumed notification watcher ${matched.watcherId}",
+                        provenance = provenance,
+                        decision = "SUCCESS"
+                    )
+                )
                 ToolResult.Success(
                     message = UserMessage(
                         key = MessageKey.ACTION_WATCHERS_LISTED,
@@ -541,5 +623,13 @@ class ManageNotificationWatchersTool(
 
             else -> ToolArgumentReader.invalidArgumentsFailure("Unsupported watcher operation: $op")
         }
+    }
+
+    private companion object {
+        val SUPPORTED_OPERATIONS: Set<String> = setOf(
+            "DELETE", "REMOVE", "CANCEL",
+            "PAUSE", "DISABLE",
+            "RESUME", "ENABLE"
+        )
     }
 }

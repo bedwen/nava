@@ -470,7 +470,7 @@ private fun localizedAuditToolLabel(toolName: String): String {
         "calendar_modify" -> stringResource(R.string.audit_tool_calendar_modify)
         "summarize_notifications" -> stringResource(R.string.audit_tool_summarize_notifications)
         "create_notification_watcher" -> stringResource(R.string.audit_tool_watcher_created)
-        "manage_notification_watchers" -> stringResource(R.string.audit_tool_watcher_managed)
+        "manage_notification_watchers", "modify_notification_watcher" -> stringResource(R.string.audit_tool_watcher_managed)
         "notes_create", "vault_create" -> stringResource(R.string.audit_tool_notes_create)
         "notes_read", "vault_read" -> stringResource(R.string.audit_tool_notes_read)
         "notes_search" -> stringResource(R.string.audit_tool_notes_search)

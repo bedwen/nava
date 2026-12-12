@@ -37,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -454,7 +453,11 @@ fun ActionConfirmationCard(
                         } else {
                             colors.trustNavy
                         },
-                        contentColor = Color.White
+                        contentColor = if (model.requiresBiometric) {
+                            colors.onVerifiedForest
+                        } else {
+                            colors.onTrustNavy
+                        }
                     )
                 ) {
                     Text(text = stringResource(R.string.confirm_button_approve))
