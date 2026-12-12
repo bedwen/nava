@@ -3,6 +3,8 @@ package com.nava.core.ai.locale
 import com.nava.core.ai.json.SimpleJsonParser
 import com.nava.core.ai.testing.CoreAiTestFixtures
 import com.nava.domain.locale.GenericTextNormalizer
+import com.nava.domain.locale.LocaleNormalizerStrategy
+import com.nava.domain.locale.NormalizedText
 import com.nava.domain.locale.QualityTier
 import com.nava.domain.locale.ScriptFamily
 import kotlinx.coroutines.test.runTest
@@ -13,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class MultilingualLocalePipelineTest {
 
@@ -142,5 +145,79 @@ class MultilingualLocalePipelineTest {
         assertTrue(empty.isAmbiguous)
         assertEquals("ar", empty.bcp47Tag)
         assertEquals(ScriptFamily.ARABIC, empty.scriptFamily)
+    }
+
+    @Test
+    fun latinDetectionExecutesAtMostFiveNormalizationsAndPreservesGoldenCorpusParity() = runTest {
+        val registry = SeedLocaleNormalizers.createRegistry()
+        val normalizeCalls = AtomicInteger(0)
+        val normalizedTags = mutableListOf<String>()
+        val countingNormalizer = object : GenericTextNormalizer(registry) {
+            override fun normalize(rawText: String, languageTag: String): NormalizedText {
+                normalizeCalls.incrementAndGet()
+                normalizedTags.add(languageTag)
+                return super.normalize(rawText, languageTag)
+            }
+        }
+        val detector = OnDeviceLanguageDetector(catalog = catalog, textNormalizer = countingNormalizer)
+
+        // Warm up normalizedKeywordCache once across Latin entries.
+        detector.detect("Set an alarm for 07:30 tomorrow", appLocaleTag = "en")
+
+        // Verify Latin detection executes at most 5 normalizations (1 default + tr, az, es, fr).
+        normalizeCalls.set(0)
+        normalizedTags.clear()
+        val enDetected = detector.detect("Set an alarm for 07:30 tomorrow", appLocaleTag = "en")
+        assertEquals("en", enDetected.bcp47Tag)
+        assertEquals(ScriptFamily.LATIN, enDetected.scriptFamily)
+        assertTrue(
+            "Expected at most 5 normalizations for Latin query, got ${normalizeCalls.get()} (tags=$normalizedTags)",
+            normalizeCalls.get() <= 5
+        )
+        assertEquals(5, normalizeCalls.get())
+
+        // Verify golden corpus parity across all 14 corpora with the counting detector.
+        val referenceDetector = OnDeviceLanguageDetector(catalog = catalog, textNormalizer = normalizer)
+        val testResourcesDir = CoreAiTestFixtures.resolveTestResourcesDir()
+        val corpusTags = listOf(
+            "en", "tr", "ar", "es", "fr",
+            "ru", "el", "he", "hi", "th", "ja", "zh", "ko", "sw"
+        )
+        for (tag in corpusTags) {
+            val corpusFile = File(testResourcesDir, "locale/$tag/golden_utterances.json")
+            val root = SimpleJsonParser.parse(corpusFile.readText(Charsets.UTF_8)).asObject()
+            val cases = root.getValue("cases").asArray()
+            for (caseNode in cases) {
+                val obj = caseNode.asObject()
+                val caseId = obj.getValue("id").asString()
+                val utterance = obj.getValue("utterance").asString()
+                assertEquals(
+                    "Golden corpus parity mismatch for $caseId",
+                    referenceDetector.detect(utterance, appLocaleTag = tag),
+                    detector.detect(utterance, appLocaleTag = tag)
+                )
+            }
+        }
+
+        // Registering a custom Latin strategy at runtime automatically adds a distinct profile pass.
+        registry.register(
+            object : LocaleNormalizerStrategy {
+                override val languageTags: Set<String> = setOf("de")
+                override fun normalizeMatchKey(text: String, languageTag: String): String = text
+            }
+        )
+        normalizeCalls.set(0)
+        detector.detect("Stelle einen Wecker morgen fr\u00FCh", appLocaleTag = "de")
+        assertEquals(6, normalizeCalls.get())
+
+        // Space-less scripts (CJK) bypass the shared default key so BreakIterator stays locale-specific.
+        detector.detect("\u660E\u5929\u65E9\u4E0A\u4E03\u70B9\u95F9\u949F", appLocaleTag = "zh")
+        normalizeCalls.set(0)
+        normalizedTags.clear()
+        detector.detect("\u660E\u5929\u65E9\u4E0A\u4E03\u70B9\u95F9\u949F", appLocaleTag = "zh")
+        assertTrue(
+            "Expected space-less CJK candidates to normalize with distinct locale tags, got $normalizedTags",
+            normalizedTags.size >= 2 && normalizedTags.toSet().size == normalizedTags.size
+        )
     }
 }

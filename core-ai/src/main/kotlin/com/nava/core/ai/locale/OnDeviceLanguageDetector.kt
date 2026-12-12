@@ -84,6 +84,11 @@ class OnDeviceLanguageDetector(
         val isSpaceLess: Boolean
     )
 
+    private data class NormalizedQueryTokens(
+        val matchKey: String,
+        val tokenSet: Set<String>
+    )
+
     private val normalizedKeywordCache = ConcurrentHashMap<String, List<NormalizedKeyword>>()
 
     override suspend fun detect(utterance: String, appLocaleTag: String): DetectedLanguage {
@@ -149,6 +154,7 @@ class OnDeviceLanguageDetector(
         val classifierScores = scorePlatformCandidates(cleaned, dominantScript, allEntries)
         val appBaseTag = canonicalBaseTag(appLocaleTag)
         val scored = ArrayList<Pair<LanguageEntry, Float>>(scriptCandidates.size)
+        val normalizedQueryCache = HashMap<String, NormalizedQueryTokens>()
 
         for (entry in scriptCandidates) {
             val entryKey = canonicalTag(entry.bcp47Tag)
@@ -164,7 +170,21 @@ class OnDeviceLanguageDetector(
 
             val keywords = keywordsByTag[entryKey]
             if (!keywords.isNullOrEmpty()) {
-                val keywordScore = scoreKeywords(cleaned, entry.bcp47Tag, entryKey, keywords)
+                val profileKey = if (dominantScript.isSpaceLessScript) {
+                    entry.bcp47Tag
+                } else {
+                    textNormalizer.normalizationProfileKey(entry.bcp47Tag)
+                }
+                val queryTokens = normalizedQueryCache.getOrPut(profileKey) {
+                    normalizeQueryTokens(cleaned, entry.bcp47Tag)
+                }
+                val keywordScore = scoreKeywords(
+                    matchKey = queryTokens.matchKey,
+                    tokenSet = queryTokens.tokenSet,
+                    languageTag = entry.bcp47Tag,
+                    cacheKey = entryKey,
+                    keywords = keywords
+                )
                 score += keywordScore
             }
 
@@ -236,12 +256,10 @@ class OnDeviceLanguageDetector(
         return map
     }
 
-    private fun scoreKeywords(
+    private fun normalizeQueryTokens(
         cleaned: String,
-        languageTag: String,
-        cacheKey: String,
-        keywords: Set<String>
-    ): Float {
+        languageTag: String
+    ): NormalizedQueryTokens {
         val normalized = textNormalizer.normalize(cleaned, languageTag)
         val tokenSet = LinkedHashSet<String>()
         tokenSet.addAll(normalized.tokens)
@@ -251,6 +269,19 @@ class OnDeviceLanguageDetector(
         for (tok in TOKEN_SPLIT_REGEX.split(normalized.matchKey)) {
             if (tok.isNotEmpty()) tokenSet.add(tok)
         }
+        return NormalizedQueryTokens(
+            matchKey = normalized.matchKey,
+            tokenSet = tokenSet
+        )
+    }
+
+    private fun scoreKeywords(
+        matchKey: String,
+        tokenSet: Set<String>,
+        languageTag: String,
+        cacheKey: String,
+        keywords: Set<String>
+    ): Float {
         if (tokenSet.isEmpty()) return 0.0f
 
         val normalizedKeywords = getOrNormalizeKeywords(cacheKey, languageTag, keywords)
@@ -259,7 +290,7 @@ class OnDeviceLanguageDetector(
             val matched = kw.raw in tokenSet ||
                 kw.folded in tokenSet ||
                 kw.matchKey in tokenSet ||
-                (kw.isSpaceLess && kw.matchKey.length >= 2 && normalized.matchKey.contains(kw.matchKey))
+                (kw.isSpaceLess && kw.matchKey.length >= 2 && matchKey.contains(kw.matchKey))
             if (matched) {
                 hits++
             }

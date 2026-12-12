@@ -78,7 +78,14 @@ class ProcessQueryUseCase(
         for (resolver in orderedResolvers) {
             val result = resolver.resolve(request, availableTools)
             if (result !is ResolutionResult.NoMatch) {
-                return result
+                return if (result is ResolutionResult.ResolvedPlan) {
+                    result.copy(
+                        detectedLanguage = result.detectedLanguage ?: detectedLanguage,
+                        normalizedText = result.normalizedText ?: normalizedText
+                    )
+                } else {
+                    result
+                }
             }
         }
 

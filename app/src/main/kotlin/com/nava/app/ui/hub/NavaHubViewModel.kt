@@ -577,8 +577,10 @@ class NavaHubViewModel(
 
                 when (resolution) {
                     is ResolutionResult.ResolvedPlan -> {
-                        val detected = container.languageDetector.detect(utterance, localeTag)
-                        val normalized = container.textNormalizer.normalize(utterance, detected.bcp47Tag)
+                        val detected = resolution.detectedLanguage
+                            ?: container.languageDetector.detect(utterance, localeTag)
+                        val normalized = resolution.normalizedText
+                            ?: container.textNormalizer.normalize(utterance, detected.bcp47Tag)
                         val intentRequest = IntentRequest(
                             requestId = resolution.capabilityToken.requestId,
                             rawUtterance = utterance.trim(),
