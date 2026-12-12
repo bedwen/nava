@@ -1,13 +1,28 @@
 package com.nava.core.security.storage
 
+import com.nava.core.security.crypto.CryptoKeyProvider
 import com.nava.core.security.testing.InMemoryRowStorage
 import com.nava.core.security.testing.InMemorySoftwareKeyProvider
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.SecretKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -340,6 +355,363 @@ class EncryptedSqliteStoreAndCodecTest {
         assertEquals("newest", top2[0].plaintext.toString(Charsets.UTF_8))
         assertEquals("middle", top2[1].plaintext.toString(Charsets.UTF_8))
         top2.forEach { it.zeroize() }
+    }
+
+    @Test
+    fun slowAuditScanDoesNotBlockConcurrentActionCacheOrPermissionLookup() = runBlocking {
+        val delegate = InMemoryRowStorage()
+        val scanStarted = CountDownLatch(1)
+        val allowScanFinish = CountDownLatch(1)
+        val gatingStorage = object : EncryptedRowStorage by delegate {
+            override fun listRecent(tableName: String, limit: Int): List<RawEncryptedRow> {
+                val rows = delegate.listRecent(tableName, limit)
+                if (tableName == EncryptedTableSchema.TABLE_AUDIT_LOGS) {
+                    scanStarted.countDown()
+                    assertTrue(
+                        "Timed out waiting to release slow audit scan",
+                        allowScanFinish.await(5, TimeUnit.SECONDS)
+                    )
+                }
+                return rows
+            }
+        }
+        val executor = Executors.newFixedThreadPool(4)
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            val store = EncryptedSqliteStore(
+                storage = gatingStorage,
+                keyProvider = InMemorySoftwareKeyProvider(),
+                dispatcher = dispatcher
+            )
+            val auditHmac = store.computeStructuredBlindIndex("audit", "entry1")
+            val cacheHmac = store.computeBlindIndex("en", "set alarm")
+            val permHmac = store.computeStructuredBlindIndex("binding", "com.example.app")
+
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_AUDIT_LOGS,
+                lookupHmac = auditHmac,
+                plaintext = "audit-payload".toByteArray(Charsets.UTF_8),
+                epochSec = 100L
+            )
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_ACTION_CACHE,
+                lookupHmac = cacheHmac,
+                plaintext = "cached-plan".toByteArray(Charsets.UTF_8),
+                epochSec = 101L
+            )
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
+                lookupHmac = permHmac,
+                plaintext = "profile-binding".toByteArray(Charsets.UTF_8),
+                epochSec = 102L
+            )
+
+            val slowScan = async(Dispatchers.Default) {
+                store.listRecentDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS, limit = 50)
+            }
+            assertTrue(
+                "Slow audit scan did not enter storage.listRecent",
+                scanStarted.await(5, TimeUnit.SECONDS)
+            )
+
+            // Both point lookups must complete while the audit scan is still active.
+            val (cacheRow, permRow) = withTimeout(2_000L) {
+                val cacheDeferred = async(Dispatchers.Default) {
+                    store.findDecryptedByBlindIndex(EncryptedTableSchema.TABLE_ACTION_CACHE, cacheHmac)
+                }
+                val permDeferred = async(Dispatchers.Default) {
+                    store.findDecryptedByBlindIndex(
+                        EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
+                        permHmac
+                    )
+                }
+                cacheDeferred.await() to permDeferred.await()
+            }
+
+            assertNotNull(cacheRow)
+            assertEquals("cached-plan", cacheRow!!.plaintext.toString(Charsets.UTF_8))
+            cacheRow.zeroize()
+
+            assertNotNull(permRow)
+            assertEquals("profile-binding", permRow!!.plaintext.toString(Charsets.UTF_8))
+            permRow.zeroize()
+
+            allowScanFinish.countDown()
+            val auditRows = slowScan.await()
+            assertEquals(1, auditRows.size)
+            assertEquals("audit-payload", auditRows[0].plaintext.toString(Charsets.UTF_8))
+            auditRows.forEach { it.zeroize() }
+            store.close()
+        } finally {
+            allowScanFinish.countDown()
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun closeWaitsForInFlightReadsAndWritesWithoutDatabaseClosedRace() = runBlocking {
+        val delegate = InMemoryRowStorage()
+        val closed = AtomicBoolean(false)
+        val readEntered = CountDownLatch(1)
+        val allowReadFinish = CountDownLatch(1)
+        val writeEntered = CountDownLatch(1)
+        val allowWriteFinish = CountDownLatch(1)
+        val storageCloseCalled = CountDownLatch(1)
+
+        val racingStorage = object : EncryptedRowStorage by delegate {
+            private fun checkOpen() {
+                check(!closed.get()) { "Database already closed" }
+            }
+
+            override fun findByLookupHmac(tableName: String, lookupHmac: String): RawEncryptedRow? {
+                checkOpen()
+                if (tableName == EncryptedTableSchema.TABLE_ACTION_CACHE) {
+                    readEntered.countDown()
+                    assertTrue(allowReadFinish.await(5, TimeUnit.SECONDS))
+                }
+                checkOpen()
+                return delegate.findByLookupHmac(tableName, lookupHmac)
+            }
+
+            override fun insertRow(tableName: String, row: RawEncryptedRow) {
+                checkOpen()
+                if (tableName == EncryptedTableSchema.TABLE_AUDIT_LOGS) {
+                    writeEntered.countDown()
+                    assertTrue(allowWriteFinish.await(5, TimeUnit.SECONDS))
+                }
+                checkOpen()
+                delegate.insertRow(tableName, row)
+            }
+
+            override fun close() {
+                closed.set(true)
+                storageCloseCalled.countDown()
+                delegate.close()
+            }
+        }
+
+        val executor = Executors.newFixedThreadPool(4)
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            val store = EncryptedSqliteStore(
+                storage = racingStorage,
+                keyProvider = InMemorySoftwareKeyProvider(),
+                dispatcher = dispatcher
+            )
+            val cacheHmac = store.computeBlindIndex("en", "ping")
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_ACTION_CACHE,
+                lookupHmac = cacheHmac,
+                plaintext = "pong".toByteArray(Charsets.UTF_8),
+                epochSec = 100L
+            )
+
+            val inFlightRead = async(Dispatchers.Default) {
+                store.findDecryptedByBlindIndex(EncryptedTableSchema.TABLE_ACTION_CACHE, cacheHmac)
+            }
+            val inFlightWrite = async(Dispatchers.Default) {
+                store.insertEncrypted(
+                    tableName = EncryptedTableSchema.TABLE_AUDIT_LOGS,
+                    lookupHmac = store.computeStructuredBlindIndex("audit", "w1"),
+                    plaintext = "entry".toByteArray(Charsets.UTF_8),
+                    epochSec = 101L
+                )
+            }
+
+            assertTrue("Read did not enter storage", readEntered.await(5, TimeUnit.SECONDS))
+            assertTrue("Write did not enter storage", writeEntered.await(5, TimeUnit.SECONDS))
+
+            val closeJob = launch(Dispatchers.Default) { store.close() }
+
+            // close() must wait while both read and write are in flight.
+            assertFalse(
+                "storage.close() must not run while read and write are active",
+                storageCloseCalled.await(150, TimeUnit.MILLISECONDS)
+            )
+
+            // Release the write; close() must STILL wait for the active read.
+            allowWriteFinish.countDown()
+            assertEquals(1L, inFlightWrite.await())
+            assertFalse(
+                "storage.close() must not run while read is still active",
+                storageCloseCalled.await(150, TimeUnit.MILLISECONDS)
+            )
+
+            // Release the read; now close() must complete cleanly.
+            allowReadFinish.countDown()
+            val readResult = inFlightRead.await()
+            assertNotNull(readResult)
+            assertEquals("pong", readResult!!.plaintext.toString(Charsets.UTF_8))
+            readResult.zeroize()
+
+            withTimeout(5_000L) {
+                closeJob.join()
+            }
+            assertTrue("Expected storage.close() to be invoked", closed.get())
+        } finally {
+            allowReadFinish.countDown()
+            allowWriteFinish.countDown()
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun batchReadsFetchMasterKeyOncePerCallAndSkipFetchWhenEmpty() = runBlocking {
+        val baseProvider = InMemorySoftwareKeyProvider()
+        val masterKeyFetches = AtomicInteger(0)
+        val countingProvider = object : CryptoKeyProvider by baseProvider {
+            override fun getOrCreateDbMasterKey(): SecretKey {
+                masterKeyFetches.incrementAndGet()
+                return baseProvider.getOrCreateDbMasterKey()
+            }
+        }
+        val store = EncryptedSqliteStore(
+            storage = InMemoryRowStorage(),
+            keyProvider = countingProvider,
+            dispatcher = UnconfinedTestDispatcher()
+        )
+
+        val hmac = store.computeStructuredBlindIndex("audit", "batch")
+        repeat(10) { idx ->
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_AUDIT_LOGS,
+                lookupHmac = hmac,
+                plaintext = "row-$idx".toByteArray(Charsets.UTF_8),
+                epochSec = 100L + idx
+            )
+        }
+
+        // Non-empty table: each batch read fetches master key once, not once per row.
+        masterKeyFetches.set(0)
+        store.listAllDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS).forEach { it.zeroize() }
+        assertEquals(1, masterKeyFetches.get())
+
+        masterKeyFetches.set(0)
+        store.listAllDecryptedSkippingCorrupt(EncryptedTableSchema.TABLE_AUDIT_LOGS).forEach { it.zeroize() }
+        assertEquals(1, masterKeyFetches.get())
+
+        masterKeyFetches.set(0)
+        store.listRecentDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS, limit = 10).forEach { it.zeroize() }
+        assertEquals(1, masterKeyFetches.get())
+
+        masterKeyFetches.set(0)
+        store.listRecentDecryptedByBlindIndex(
+            EncryptedTableSchema.TABLE_AUDIT_LOGS,
+            lookupHmac = hmac,
+            limit = 10
+        ).forEach { it.zeroize() }
+        assertEquals(1, masterKeyFetches.get())
+
+        // Empty table: zero master key fetches so locked-device empty reads do not fail.
+        masterKeyFetches.set(0)
+        assertTrue(store.listAllDecrypted(EncryptedTableSchema.TABLE_ENCRYPTED_NOTES).isEmpty())
+        assertTrue(store.listAllDecryptedSkippingCorrupt(EncryptedTableSchema.TABLE_ENCRYPTED_NOTES).isEmpty())
+        assertTrue(store.listRecentDecrypted(EncryptedTableSchema.TABLE_ENCRYPTED_NOTES, limit = 10).isEmpty())
+        assertTrue(
+            store.listRecentDecryptedByBlindIndex(
+                EncryptedTableSchema.TABLE_ENCRYPTED_NOTES,
+                lookupHmac = hmac,
+                limit = 10
+            ).isEmpty()
+        )
+        assertEquals(0, masterKeyFetches.get())
+
+        store.close()
+    }
+
+    @Test
+    fun concurrentPointLookupLatencyDuring200RowScanBenchmark() = runBlocking {
+        val executor = Executors.newFixedThreadPool(4)
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            val store = EncryptedSqliteStore(
+                storage = InMemoryRowStorage(),
+                keyProvider = InMemorySoftwareKeyProvider(),
+                dispatcher = dispatcher
+            )
+
+            val payload = ByteArray(1024) { (it % 127).toByte() }
+            repeat(200) { idx ->
+                store.insertEncrypted(
+                    tableName = EncryptedTableSchema.TABLE_AUDIT_LOGS,
+                    lookupHmac = store.computeStructuredBlindIndex("audit", "row-$idx"),
+                    plaintext = payload,
+                    epochSec = 1_000L + idx
+                )
+            }
+            val cacheHmac = store.computeBlindIndex("en", "open settings")
+            store.insertEncrypted(
+                tableName = EncryptedTableSchema.TABLE_ACTION_CACHE,
+                lookupHmac = cacheHmac,
+                plaintext = "settings.open".toByteArray(Charsets.UTF_8),
+                epochSec = 2_000L
+            )
+
+            // Warm up JIT / JCA cipher providers
+            repeat(5) {
+                store.listRecentDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS, 200).forEach { it.zeroize() }
+                store.findDecryptedByBlindIndex(EncryptedTableSchema.TABLE_ACTION_CACHE, cacheHmac)?.zeroize()
+            }
+
+            // 1) Measure concurrent point lookup latency during active 200-row scans
+            val scanCount = AtomicInteger(0)
+            val firstScanActive = CountDownLatch(1)
+            val backgroundScanners = List(2) {
+                launch(Dispatchers.Default) {
+                    while (true) {
+                        firstScanActive.countDown()
+                        val rows = store.listRecentDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS, 200)
+                        rows.forEach { it.zeroize() }
+                        scanCount.incrementAndGet()
+                    }
+                }
+            }
+            assertTrue(firstScanActive.await(5, TimeUnit.SECONDS))
+
+            val lookupCount = 100
+            val latenciesUs = LongArray(lookupCount)
+            for (i in 0 until lookupCount) {
+                val startNs = System.nanoTime()
+                val row = store.findDecryptedByBlindIndex(EncryptedTableSchema.TABLE_ACTION_CACHE, cacheHmac)
+                val elapsedUs = (System.nanoTime() - startNs) / 1_000L
+                assertNotNull(row)
+                row!!.zeroize()
+                latenciesUs[i] = elapsedUs
+            }
+
+            backgroundScanners.forEach { it.cancelAndJoin() }
+
+            latenciesUs.sort()
+            val p50Us = latenciesUs[lookupCount / 2]
+            val p95Us = latenciesUs[(lookupCount * 95) / 100]
+            val maxUs = latenciesUs[lookupCount - 1]
+
+            // 2) Measure 4-thread parallel 200-row read throughput
+            val parallelStartNs = System.nanoTime()
+            val parallelScans = List(4) {
+                async(Dispatchers.Default) {
+                    repeat(15) {
+                        val rows = store.listRecentDecrypted(EncryptedTableSchema.TABLE_AUDIT_LOGS, 200)
+                        assertEquals(200, rows.size)
+                        rows.forEach { it.zeroize() }
+                    }
+                }
+            }
+            parallelScans.awaitAll()
+            val parallelElapsedMs = (System.nanoTime() - parallelStartNs) / 1_000_000L
+
+            println(
+                "BENCHMARK_METRICS: pointLookup_p50_us=$p50Us, pointLookup_p95_us=$p95Us, " +
+                    "pointLookup_max_us=$maxUs, bgScansCompleted=${scanCount.get()}, " +
+                    "parallel60Scans_ms=$parallelElapsedMs"
+            )
+            store.close()
+        } finally {
+            dispatcher.close()
+            executor.shutdownNow()
+        }
     }
 
     private fun buildRawHeaderPayload(version: Int): ByteArray {
