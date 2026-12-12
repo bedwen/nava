@@ -60,7 +60,7 @@ fun NavaCommandInput(
     Row(
         modifier = modifier
             .background(containerColor, shape)
-            .border(1.dp, colors.borderStone, shape)
+            .border(1.dp, colors.borderControl, shape)
             .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)

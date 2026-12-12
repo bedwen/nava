@@ -38,7 +38,7 @@ fun NavaTextField(
         color = NavaThemeExtras.colors.inkPrimary
     ),
     containerColor: Color = NavaThemeExtras.colors.surfaceCard,
-    unfocusedBorderColor: Color = NavaThemeExtras.colors.borderStone,
+    unfocusedBorderColor: Color = NavaThemeExtras.colors.borderControl,
     focusedBorderColor: Color = NavaThemeExtras.colors.trustNavyTint,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default

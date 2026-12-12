@@ -309,7 +309,7 @@ fun OnboardingScreen(
                     OutlinedButton(
                         onClick = { viewModel.navigateBack() },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.borderStone),
+                        border = BorderStroke(1.dp, colors.borderControl),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -455,7 +455,7 @@ fun OnboardingScreen(
                 OutlinedButton(
                     onClick = { viewModel.continueInDeterministicMode() },
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.borderStone),
+                    border = BorderStroke(1.dp, colors.borderControl),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

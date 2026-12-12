@@ -29,9 +29,10 @@ object NavaColors {
     val BgPaper = Color(0xFFFDFCF9)
     val SurfaceCard = Color(0xFFFFFFFF)
     val BorderStone = Color(0xFFE5E2D9)
+    val BorderControl = Color(0xFF8C887E)
     val InkPrimary = Color(0xFF182026)
     val InkSecondary = Color(0xFF52606D)
-    val InkMuted = Color(0xFF82909C)
+    val InkMuted = Color(0xFF616F7A)
     val TrustNavy = Color(0xFF1E3A5F)
     val CalmCobalt = Color(0xFF2B5B84)
     val VerifiedForest = Color(0xFF1E5643)
@@ -46,9 +47,10 @@ object NavaColors {
     val SurfaceCardDark = Color(0xFF161C24)
     val SurfaceElevatedDark = Color(0xFF1D2530)
     val BorderDark = Color(0xFF26303D)
+    val BorderControlDark = Color(0xFF68778A)
     val InkPrimaryDark = Color(0xFFF1F5F9)
     val InkSecondaryDark = Color(0xFF9FB0C2)
-    val InkMutedDark = Color(0xFF708295)
+    val InkMutedDark = Color(0xFF8294A8)
     val TrustNavyDark = Color(0xFF2B5482)
     val TrustNavyTintDark = Color(0xFF7AA7D9)
     val VerifiedMintDark = Color(0xFF163027)
@@ -69,6 +71,7 @@ data class NavaExtendedColors(
     val bgPaper: Color,
     val surfaceCard: Color,
     val borderStone: Color,
+    val borderControl: Color,
     val inkPrimary: Color,
     val inkSecondary: Color,
     val inkMuted: Color,
@@ -92,6 +95,7 @@ val LightNavaExtendedColors = NavaExtendedColors(
     bgPaper = NavaColors.BgPaper,
     surfaceCard = NavaColors.SurfaceCard,
     borderStone = NavaColors.BorderStone,
+    borderControl = NavaColors.BorderControl,
     inkPrimary = NavaColors.InkPrimary,
     inkSecondary = NavaColors.InkSecondary,
     inkMuted = NavaColors.InkMuted,
@@ -115,6 +119,7 @@ val DarkNavaExtendedColors = NavaExtendedColors(
     bgPaper = NavaColors.BgPaperDark,
     surfaceCard = NavaColors.SurfaceCardDark,
     borderStone = NavaColors.BorderDark,
+    borderControl = NavaColors.BorderControlDark,
     inkPrimary = NavaColors.InkPrimaryDark,
     inkSecondary = NavaColors.InkSecondaryDark,
     inkMuted = NavaColors.InkMutedDark,
@@ -163,7 +168,7 @@ val NavaDarkColorScheme: ColorScheme = darkColorScheme(
     onSurface = NavaColors.InkPrimaryDark,
     surfaceVariant = NavaColors.SurfaceElevatedDark,
     onSurfaceVariant = NavaColors.InkSecondaryDark,
-    outline = NavaColors.BorderDark,
+    outline = NavaColors.BorderControlDark,
     outlineVariant = NavaColors.BorderDark,
     error = NavaColors.AlertCrimsonDark,
     onError = NavaColors.BgPaperDark,
@@ -190,7 +195,7 @@ val NavaLightColorScheme: ColorScheme = lightColorScheme(
     onSurface = NavaColors.InkPrimary,
     surfaceVariant = NavaColors.BgLinen,
     onSurfaceVariant = NavaColors.InkSecondary,
-    outline = NavaColors.BorderStone,
+    outline = NavaColors.BorderControl,
     outlineVariant = NavaColors.BorderStone,
     error = NavaColors.AlertCrimsonLight,
     onError = Color.White,

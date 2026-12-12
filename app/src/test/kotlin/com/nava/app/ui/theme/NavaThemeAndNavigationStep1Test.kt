@@ -77,10 +77,69 @@ class NavaThemeAndNavigationStep1Test {
 
         assertEquals(NavaColors.BgPaper, NavaLightColorScheme.background)
         assertEquals(NavaColors.BgPaperDark, NavaDarkColorScheme.background)
+        assertEquals(NavaColors.BorderControl, NavaLightColorScheme.outline)
+        assertEquals(NavaColors.BorderStone, NavaLightColorScheme.outlineVariant)
+        assertEquals(NavaColors.BorderControlDark, NavaDarkColorScheme.outline)
+        assertEquals(NavaColors.BorderDark, NavaDarkColorScheme.outlineVariant)
 
         assertNotNull(LightNavaExtendedColors)
         assertNotNull(DarkNavaExtendedColors)
         assertNotEquals(LightNavaExtendedColors, DarkNavaExtendedColors)
+        assertEquals(NavaColors.BorderControl, LightNavaExtendedColors.borderControl)
+        assertEquals(NavaColors.BorderStone, LightNavaExtendedColors.borderStone)
+        assertEquals(NavaColors.BorderControlDark, DarkNavaExtendedColors.borderControl)
+        assertEquals(NavaColors.BorderDark, DarkNavaExtendedColors.borderStone)
+    }
+
+    @Test
+    fun mutedInkAndControlBorders_meetWcagAaContrastOnAllStandardSurfaces() {
+        val lightSurfaces = listOf(
+            "SurfaceCard" to NavaColors.SurfaceCard,
+            "BgPaper" to NavaColors.BgPaper,
+            "BgLinen" to NavaColors.BgLinen
+        )
+        for ((surfaceName, surfaceColor) in lightSurfaces) {
+            val mutedRatio = wcagContrastRatio(NavaColors.InkMuted, surfaceColor)
+            assertTrue(
+                "Light InkMuted on $surfaceName contrast ratio was ${"%.2f".format(mutedRatio)}:1, expected >= 4.50:1 (WCAG 2.2 SC 1.4.3)",
+                mutedRatio >= 4.5
+            )
+            val secondaryRatio = wcagContrastRatio(NavaColors.InkSecondary, surfaceColor)
+            assertTrue(
+                "Light InkMuted (${"%.2f".format(mutedRatio)}:1) must remain visually quieter than InkSecondary (${"%.2f".format(secondaryRatio)}:1) on $surfaceName",
+                mutedRatio < secondaryRatio
+            )
+
+            val controlBorderRatio = wcagContrastRatio(NavaColors.BorderControl, surfaceColor)
+            assertTrue(
+                "Light BorderControl on $surfaceName contrast ratio was ${"%.2f".format(controlBorderRatio)}:1, expected >= 3.00:1 (WCAG 2.2 SC 1.4.11)",
+                controlBorderRatio >= 3.0
+            )
+        }
+
+        val darkSurfaces = listOf(
+            "BgPaperDark" to NavaColors.BgPaperDark,
+            "SurfaceCardDark" to NavaColors.SurfaceCardDark,
+            "SurfaceElevatedDark" to NavaColors.SurfaceElevatedDark
+        )
+        for ((surfaceName, surfaceColor) in darkSurfaces) {
+            val mutedRatio = wcagContrastRatio(NavaColors.InkMutedDark, surfaceColor)
+            assertTrue(
+                "Dark InkMutedDark on $surfaceName contrast ratio was ${"%.2f".format(mutedRatio)}:1, expected >= 4.50:1 (WCAG 2.2 SC 1.4.3)",
+                mutedRatio >= 4.5
+            )
+            val secondaryRatio = wcagContrastRatio(NavaColors.InkSecondaryDark, surfaceColor)
+            assertTrue(
+                "Dark InkMutedDark (${"%.2f".format(mutedRatio)}:1) must remain visually quieter than InkSecondaryDark (${"%.2f".format(secondaryRatio)}:1) on $surfaceName",
+                mutedRatio < secondaryRatio
+            )
+
+            val controlBorderRatio = wcagContrastRatio(NavaColors.BorderControlDark, surfaceColor)
+            assertTrue(
+                "Dark BorderControlDark on $surfaceName contrast ratio was ${"%.2f".format(controlBorderRatio)}:1, expected >= 3.00:1 (WCAG 2.2 SC 1.4.11)",
+                controlBorderRatio >= 3.0
+            )
+        }
     }
 
     @Test

@@ -563,7 +563,7 @@ fun PermissionProfilesScreen(
                     checkedContainerColor = colors.trustNavy,
                     uncheckedContainerColor = colors.surfaceCard,
                     checkedBorderColor = colors.trustNavy,
-                    uncheckedBorderColor = colors.borderStone,
+                    uncheckedBorderColor = colors.borderControl,
                     checkedContentColor = colors.onTrustNavy,
                     uncheckedContentColor = colors.inkSecondary,
                     textStyle = MaterialTheme.typography.labelMedium,
@@ -708,7 +708,7 @@ fun PermissionProfilesScreen(
                                     checkedContainerColor = colors.verifiedForest.copy(alpha = 0.14f),
                                     uncheckedContainerColor = colors.bgLinen,
                                     checkedBorderColor = colors.verifiedForest.copy(alpha = 0.4f),
-                                    uncheckedBorderColor = colors.borderStone,
+                                    uncheckedBorderColor = colors.borderControl,
                                     checkedContentColor = colors.verifiedForest,
                                     uncheckedContentColor = colors.inkMuted,
                                     textStyle = MaterialTheme.typography.labelSmall,
@@ -1065,7 +1065,7 @@ private fun QuickActionChip(
             )
             .border(
                 width = 1.dp,
-                color = if (isActive) colors.trustNavy else colors.borderStone,
+                color = if (isActive) colors.trustNavy else colors.borderControl,
                 shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)

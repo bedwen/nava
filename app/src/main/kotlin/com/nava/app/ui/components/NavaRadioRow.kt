@@ -98,7 +98,7 @@ private fun NavaRadioIndicator(selected: Boolean) {
             .clip(CircleShape)
             .border(
                 width = if (selected) 2.dp else 1.5.dp,
-                color = if (selected) colors.trustNavyTint else colors.borderStone,
+                color = if (selected) colors.trustNavyTint else colors.borderControl,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center

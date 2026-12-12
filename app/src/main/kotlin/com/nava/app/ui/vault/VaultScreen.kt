@@ -294,7 +294,7 @@ fun VaultScreen(
                                 settingsViewModel.lockVault()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, colors.borderStone),
+                            border = BorderStroke(1.dp, colors.borderControl),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = colors.inkPrimary
                             ),
@@ -677,7 +677,7 @@ private fun VaultRoutineRow(
                     OutlinedButton(
                         onClick = onPause,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.borderStone),
+                        border = BorderStroke(1.dp, colors.borderControl),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = colors.inkPrimary
                         ),
@@ -946,7 +946,7 @@ private fun MorningBriefingSection(
                             OutlinedButton(
                                 onClick = { onAdjustMinutes(-15) },
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, colors.borderStone),
+                                border = BorderStroke(1.dp, colors.borderControl),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
@@ -964,7 +964,7 @@ private fun MorningBriefingSection(
                             OutlinedButton(
                                 onClick = { onAdjustMinutes(15) },
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, colors.borderStone),
+                                border = BorderStroke(1.dp, colors.borderControl),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(

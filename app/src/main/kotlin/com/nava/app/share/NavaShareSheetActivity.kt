@@ -430,7 +430,7 @@ private fun ShareActionPill(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, colors.borderStone),
+        border = BorderStroke(1.dp, colors.borderControl),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = colors.bgPaper,
             contentColor = colors.inkPrimary,
@@ -505,7 +505,7 @@ private fun ShareExtractedDraftConfirmationCard(
                 OutlinedButton(
                     onClick = onDismiss,
                     enabled = !isBusy,
-                    border = BorderStroke(1.dp, colors.borderStone),
+                    border = BorderStroke(1.dp, colors.borderControl),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = colors.surfaceCard,
                         contentColor = colors.inkSecondary

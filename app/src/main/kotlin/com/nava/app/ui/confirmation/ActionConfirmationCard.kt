@@ -432,7 +432,7 @@ fun ActionConfirmationCard(
                             isEditing = !isEditing
                         },
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.borderStone),
+                        border = BorderStroke(1.dp, colors.borderControl),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = colors.inkPrimary
                         ),

@@ -148,7 +148,7 @@ fun RoutinesScreen(
                         checkedBorderColor = colors.untrustedAccent,
                         uncheckedThumbColor = colors.inkMuted,
                         uncheckedTrackColor = colors.bgLinen,
-                        uncheckedBorderColor = colors.borderStone
+                        uncheckedBorderColor = colors.borderControl
                     )
                 )
             }
@@ -464,7 +464,7 @@ fun RoutineConsentCard(
                         OutlinedButton(
                             onClick = onPause,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, colors.borderStone),
+                            border = BorderStroke(1.dp, colors.borderControl),
                             modifier = Modifier.padding(horizontal = 6.dp)
                         ) {
                             Text(

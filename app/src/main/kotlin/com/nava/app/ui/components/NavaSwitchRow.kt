@@ -57,7 +57,7 @@ fun NavaSwitchRow(
         checkedTrackColor = colors.trustNavy,
         uncheckedThumbColor = colors.inkMuted,
         uncheckedTrackColor = colors.bgLinen,
-        uncheckedBorderColor = colors.borderStone
+        uncheckedBorderColor = colors.borderControl
     )
 
     if (trailingAction == null) {

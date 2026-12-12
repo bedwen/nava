@@ -36,7 +36,7 @@ fun NavaTogglePill(
     checkedContainerColor: Color = NavaThemeExtras.colors.verifiedForest.copy(alpha = 0.14f),
     uncheckedContainerColor: Color = NavaThemeExtras.colors.bgLinen,
     checkedBorderColor: Color = NavaThemeExtras.colors.verifiedForest.copy(alpha = 0.4f),
-    uncheckedBorderColor: Color = NavaThemeExtras.colors.borderStone,
+    uncheckedBorderColor: Color = NavaThemeExtras.colors.borderControl,
     checkedContentColor: Color = NavaThemeExtras.colors.verifiedForest,
     uncheckedContentColor: Color = NavaThemeExtras.colors.inkMuted,
     textStyle: TextStyle = MaterialTheme.typography.labelSmall,
