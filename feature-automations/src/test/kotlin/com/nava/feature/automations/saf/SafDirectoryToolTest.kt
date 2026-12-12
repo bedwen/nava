@@ -259,6 +259,57 @@ class SafDirectoryToolTest {
     }
 
     @Test
+    fun safReadSkipsMalformedFilenameInListingAndFailsClosedOnMalformedFileContent() = runBlocking {
+        val nestedMarker = "<|tu".repeat(257) + "rn>".repeat(257)
+        val gateway = FakeSafGateway().apply {
+            grantedTrees[treeUri] = false
+            documents[treeUri] = linkedMapOf(
+                nestedMarker to "ignored".toByteArray(Charsets.UTF_8),
+                "shared.txt" to nestedMarker.toByteArray(Charsets.UTF_8),
+                "notes.txt" to "Legitimate notes".toByteArray(Charsets.UTF_8)
+            )
+        }
+        val firewall = FakeFirewall()
+        val auditLog = FakeAuditLog()
+        val readTool = SafReadTool(gateway, firewall, auditLog)
+        val targetId = ToolTargetIds.forSafTree(treeUri)
+
+        // 1. Directory listing omits the 257-nested filename and preserves valid entries.
+        val listArgs = mapOf(
+            "tree_uri" to Tainted.fromUserUtterance(SlotValueAst.StringValue(treeUri))
+        )
+        val listResult = readTool.execute(createInteractiveContext(AutomationToolNames.SAF_READ, targetId), listArgs)
+        assertTrue(listResult is ToolResult.Success)
+        val listSuccess = listResult as ToolResult.Success
+        assertEquals("2", listSuccess.outputValues["count"])
+        val listedDocs = listSuccess.outputValues["documents"].orEmpty()
+        assertTrue(listedDocs.contains("shared.txt"))
+        assertTrue(listedDocs.contains("notes.txt"))
+        assertFalse(listedDocs.contains("<|tu"))
+
+        // 2. Reading a file containing 257 nested control tokens returns a structured security Failure.
+        val readBadArgs = mapOf(
+            "tree_uri" to Tainted.fromUserUtterance(SlotValueAst.StringValue(treeUri)),
+            "file_name" to Tainted.fromUserUtterance(SlotValueAst.StringValue("shared.txt"))
+        )
+        val readBadResult = readTool.execute(createInteractiveContext(AutomationToolNames.SAF_READ, targetId), readBadArgs)
+        assertTrue(readBadResult is ToolResult.Failure)
+        val failure = readBadResult as ToolResult.Failure
+        assertTrue(failure.isSecurityViolation)
+        assertEquals(SafDirectoryTool.ERROR_CONTROL_TOKEN_REJECTED, failure.errorCode)
+        assertTrue(auditLog.entries.any { it.decision == SafDirectoryTool.ERROR_CONTROL_TOKEN_REJECTED })
+
+        // 3. Reading a valid file in the same directory still succeeds.
+        val readGoodArgs = mapOf(
+            "tree_uri" to Tainted.fromUserUtterance(SlotValueAst.StringValue(treeUri)),
+            "file_name" to Tainted.fromUserUtterance(SlotValueAst.StringValue("notes.txt"))
+        )
+        val readGoodResult = readTool.execute(createInteractiveContext(AutomationToolNames.SAF_READ, targetId), readGoodArgs)
+        assertTrue(readGoodResult is ToolResult.Success)
+        assertEquals("Legitimate notes", (readGoodResult as ToolResult.Success).outputValues["content"])
+    }
+
+    @Test
     fun safReadRejectsPathTraversalNames() = runBlocking {
         val gateway = FakeSafGateway().apply {
             grantedTrees[treeUri] = true

@@ -15,6 +15,7 @@ import com.nava.domain.security.PermissionEvaluatorPort
 import com.nava.domain.security.SensitiveSlotKind
 import com.nava.feature.automations.common.ToolTargetIds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -122,28 +123,29 @@ class NotificationIngestionFilter(
 
         // Only permitted packages proceed to content extraction and sanitization.
         val (rawTitle, rawBody) = lazyContentExtractor()
-        val titleTainted = Gemma4InputSanitizer.sanitizeExternal(
+        val titleTainted = Gemma4InputSanitizer.sanitizeExternalOrNull(
             rawExternalInput = rawTitle,
             slotKind = SensitiveSlotKind.TEXT_BODY,
             sourceLabel = packageName
-        )
-        val bodyTainted = Gemma4InputSanitizer.sanitizeExternal(
+        ) ?: return false
+        val bodyTainted = Gemma4InputSanitizer.sanitizeExternalOrNull(
             rawExternalInput = rawBody,
             slotKind = SensitiveSlotKind.TEXT_BODY,
             sourceLabel = packageName
-        )
+        ) ?: return false
 
         // Sender identities (names, email addresses, phone numbers) are destination-grade data:
         // tag them RECIPIENT_ADDRESS so any use as a tool target forces explicit confirmation.
-        val senderHintsTainted = lazySenderExtractor?.invoke()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { rawSender ->
-                Gemma4InputSanitizer.sanitizeExternal(
-                    rawExternalInput = rawSender,
-                    slotKind = SensitiveSlotKind.RECIPIENT_ADDRESS,
-                    sourceLabel = packageName
-                )
-            }
+        val rawSender = lazySenderExtractor?.invoke()?.takeIf { it.isNotBlank() }
+        val senderHintsTainted = if (rawSender != null) {
+            Gemma4InputSanitizer.sanitizeExternalOrNull(
+                rawExternalInput = rawSender,
+                slotKind = SensitiveSlotKind.RECIPIENT_ADDRESS,
+                sourceLabel = packageName
+            ) ?: return false
+        } else {
+            null
+        }
 
         val captured = CapturedNotification(
             notificationKey = notificationKey,
@@ -261,7 +263,10 @@ object NotificationServiceBinding {
  * Android [NotificationListenerService] subclass forwarding lifecycle events to [NotificationIngestionFilter].
  */
 class NavaNotificationListenerService : NotificationListenerService() {
-    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, _ ->
+        // Fail-closed: prevent unexpected per-notification errors from crashing the listener service.
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob() + serviceExceptionHandler)
 
     override fun onCreate() {
         super.onCreate()
@@ -329,15 +334,21 @@ class NavaNotificationListenerService : NotificationListenerService() {
         for (sbn in active) {
             val key = sbn?.key ?: continue
             val pkg = sbn.packageName ?: continue
-            activeFilter.onPostedWithSender(
-                notificationKey = key,
-                packageName = pkg,
-                postedAtEpochMs = sbn.postTime,
-                channelId = sbn.notification?.channelId,
-                isLiveEvent = false,
-                lazySenderExtractor = { extractSenderHints(sbn) },
-                lazyContentExtractor = { extractNotificationContent(sbn) }
-            )
+            try {
+                activeFilter.onPostedWithSender(
+                    notificationKey = key,
+                    packageName = pkg,
+                    postedAtEpochMs = sbn.postTime,
+                    channelId = sbn.notification?.channelId,
+                    isLiveEvent = false,
+                    lazySenderExtractor = { extractSenderHints(sbn) },
+                    lazyContentExtractor = { extractNotificationContent(sbn) }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Fail-closed: isolate per-notification failures so remaining active notifications still sync.
+            }
         }
     }
 

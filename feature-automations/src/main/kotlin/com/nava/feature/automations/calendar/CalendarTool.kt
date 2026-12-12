@@ -318,10 +318,12 @@ class CalendarQueryTool(
 
         return when (val queryResult = calendarGateway.queryEvents(startEpoch, endEpoch, limit)) {
             is CalendarGatewayResult.Success -> {
-                val sanitizedEvents = queryResult.value.map { event ->
-                    "${event.eventId}:${Gemma4InputSanitizer.sanitize(event.title)}@${event.startEpochMs}"
+                val sanitizedEvents = queryResult.value.mapNotNull { event ->
+                    val cleanTitle = Gemma4InputSanitizer.sanitizeOrNull(event.title)
+                        ?: return@mapNotNull null
+                    "${event.eventId}:$cleanTitle@${event.startEpochMs}"
                 }
-                val count = queryResult.value.size
+                val count = sanitizedEvents.size
                 auditLog.record(
                     AuditLogEntry(
                         timestampEpochMs = nowMs,

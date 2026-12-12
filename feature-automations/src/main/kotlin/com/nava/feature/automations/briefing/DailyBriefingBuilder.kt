@@ -86,8 +86,10 @@ class DailyBriefingBuilder(
                 val endOfDayMs = startOfDayMs + ScheduledReminder.MILLIS_PER_DAY
                 val calResult = calendarGateway.queryEvents(startOfDayMs, endOfDayMs)
                 if (calResult is CalendarGatewayResult.Success) {
-                    for (ev in calResult.value.sortedBy { it.startEpochMs }.take(MAX_ITEMS_PER_SECTION)) {
-                        val cleanTitle = flattenSingleLine(Gemma4InputSanitizer.sanitize(ev.title))
+                    for (ev in calResult.value.sortedBy { it.startEpochMs }) {
+                        if (calendarLines.size >= MAX_ITEMS_PER_SECTION) break
+                        val sanitizedTitle = Gemma4InputSanitizer.sanitizeOrNull(ev.title) ?: continue
+                        val cleanTitle = flattenSingleLine(sanitizedTitle)
                         if (cleanTitle.isNotEmpty()) {
                             // All-day events are stored at UTC midnight; a local clock time
                             // (e.g. 03:00 in UTC+3) would be misleading, so they carry no time.
@@ -125,11 +127,12 @@ class DailyBriefingBuilder(
                 val active = runCatching { reminderPort.listActiveReminders() }
                     .getOrDefault(emptyList())
                     .filter { it.triggerAtEpochMs in startOfDayMs..endOfWindowMs }
-                    .take(MAX_ITEMS_PER_SECTION)
                 for (rem in active) {
-                    val timeStr = timeFmt.format(Date(rem.triggerAtEpochMs))
-                    val cleanTitle = flattenSingleLine(Gemma4InputSanitizer.sanitize(rem.title))
+                    if (reminderLines.size >= MAX_ITEMS_PER_SECTION) break
+                    val sanitizedTitle = Gemma4InputSanitizer.sanitizeOrNull(rem.title) ?: continue
+                    val cleanTitle = flattenSingleLine(sanitizedTitle)
                     if (cleanTitle.isNotEmpty()) {
+                        val timeStr = timeFmt.format(Date(rem.triggerAtEpochMs))
                         reminderLines.add("$timeStr - $cleanTitle")
                     }
                 }
@@ -150,9 +153,11 @@ class DailyBriefingBuilder(
                 if (permissionEvaluator.evaluateCapability(itemTarget, AtomicCapability.NOTIFICATION_READ) != ConfirmationLevel.AUTO) {
                     continue
                 }
+                val sanitizedTitle = Gemma4InputSanitizer.sanitizeOrNull(item.title.value) ?: continue
+                val sanitizedBody = Gemma4InputSanitizer.sanitizeOrNull(item.body.value) ?: continue
                 hasUntrusted = true
-                val cleanTitle = flattenSingleLine(Gemma4InputSanitizer.sanitize(item.title.value))
-                val cleanBody = flattenSingleLine(Gemma4InputSanitizer.sanitize(item.body.value))
+                val cleanTitle = flattenSingleLine(sanitizedTitle)
+                val cleanBody = flattenSingleLine(sanitizedBody)
                 val urgency = NotificationUrgencyClassifier.classify(item.packageName, cleanTitle, cleanBody)
                 val line = "[${item.packageName}] $cleanTitle: $cleanBody".take(MAX_LINE_CHARS)
                 when (urgency) {
