@@ -1,5 +1,6 @@
 package com.nava.core.ai.embedding
 
+import com.nava.domain.ai.EmbeddingDocument
 import com.nava.domain.ai.EmbeddingPort
 import com.nava.domain.security.NoteSearchHit
 import com.nava.domain.security.NoteSemanticRankerPort
@@ -31,16 +32,47 @@ class EmbeddingNoteSemanticRanker(
         limit: Int
     ): List<NoteSearchHit> {
         if (limit <= 0 || candidates.isEmpty()) return emptyList()
-        if (query.isBlank() || !embeddingPort.isEmbeddingModelAvailable()) {
+        if (query.isBlank()) {
             return candidates.take(limit)
         }
 
-        val queryEmbedding = embeddingPort.embedQuery(query) ?: return candidates.take(limit)
+        val resolvedEmbeddings = HashMap<String, FloatArray>(candidates.size)
+        val uncachedKeys = ArrayList<String>()
+        val uncachedDocs = ArrayList<EmbeddingDocument>()
+        val queuedUncachedKeys = HashSet<String>()
+
+        synchronized(cacheLock) {
+            for (hit in candidates) {
+                val key = cacheKey(hit)
+                val cached = docEmbeddingCache[key]
+                if (cached != null) {
+                    resolvedEmbeddings[key] = cached
+                } else if (queuedUncachedKeys.add(key)) {
+                    uncachedKeys.add(key)
+                    uncachedDocs.add(EmbeddingDocument(title = hit.note.title, text = hit.note.body))
+                }
+            }
+        }
+
+        val batch = embeddingPort.embedBatch(query = query, documents = uncachedDocs)
+        val queryEmbedding = batch.queryEmbedding ?: return candidates.take(limit)
+
+        if (uncachedKeys.isNotEmpty()) {
+            synchronized(cacheLock) {
+                for (i in uncachedKeys.indices) {
+                    val computed = batch.documentEmbeddings.getOrNull(i) ?: continue
+                    val key = uncachedKeys[i]
+                    docEmbeddingCache[key] = computed
+                    resolvedEmbeddings[key] = computed
+                }
+            }
+        }
+
         val maxBaseScore = candidates.maxOf { it.score.coerceAtLeast(0.0) }
 
         val rescored = ArrayList<NoteSearchHit>(candidates.size)
         for (hit in candidates) {
-            val docEmbedding = getOrComputeDocEmbedding(hit)
+            val docEmbedding = resolvedEmbeddings[cacheKey(hit)]
             val semanticScore = if (docEmbedding != null) {
                 EmbeddingPort.cosineSimilarity(queryEmbedding, docEmbedding)
                     .toDouble()
@@ -70,17 +102,7 @@ class EmbeddingNoteSemanticRanker(
             .take(limit)
     }
 
-    private suspend fun getOrComputeDocEmbedding(hit: NoteSearchHit): FloatArray? {
-        val key = "${hit.note.noteId}:${hit.note.updatedEpochSec}"
-        synchronized(cacheLock) {
-            docEmbeddingCache[key]?.let { return it }
-        }
-        val computed = embeddingPort.embedDocument(hit.note.title, hit.note.body) ?: return null
-        synchronized(cacheLock) {
-            docEmbeddingCache[key] = computed
-        }
-        return computed
-    }
+    private fun cacheKey(hit: NoteSearchHit): String = "${hit.note.noteId}:${hit.note.updatedEpochSec}"
 
     internal fun cacheSize(): Int = synchronized(cacheLock) { docEmbeddingCache.size }
 

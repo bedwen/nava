@@ -11,12 +11,16 @@ import com.nava.core.ai.engine.AndroidLiteRtRuntimeAdapter
 import com.nava.core.ai.lifecycle.ModelSlot
 import com.nava.core.ai.lifecycle.MultiModelCoordinator
 import com.nava.core.ai.lifecycle.ThermalModelLifecycleManager
+import com.nava.domain.ai.EmbeddingBatchResult
+import com.nava.domain.ai.EmbeddingDocument
 import com.nava.domain.ai.EmbeddingPort
 import com.nava.domain.ai.ThermalState
 import com.nava.domain.security.Gemma4InputSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -158,16 +162,38 @@ class LiteRtEmbeddingEngine(
     }
 
     override suspend fun embedQuery(query: String): FloatArray? {
-        val cleanQuery = Gemma4InputSanitizer.sanitize(query).trim()
-        if (cleanQuery.isEmpty()) return null
-        return computeWithLifecycle("task: search query | query: $cleanQuery")
+        val formattedQuery = formatQueryInput(query) ?: return null
+        return computeBatchWithLifecycle(
+            formattedQuery = formattedQuery,
+            formattedDocuments = emptyList()
+        ).queryEmbedding
     }
 
     override suspend fun embedDocument(title: String, text: String): FloatArray? {
-        val cleanTitle = Gemma4InputSanitizer.sanitize(title).trim()
-        val cleanText = Gemma4InputSanitizer.sanitize(text).trim()
-        if (cleanTitle.isEmpty() && cleanText.isEmpty()) return null
-        return computeWithLifecycle("title: ${cleanTitle.ifBlank { "none" }} | text: $cleanText")
+        val formattedDoc = formatDocumentInput(title, text) ?: return null
+        return computeBatchWithLifecycle(
+            formattedQuery = null,
+            formattedDocuments = listOf(formattedDoc)
+        ).documentEmbeddings.firstOrNull()
+    }
+
+    override suspend fun embedBatch(
+        query: String?,
+        documents: List<EmbeddingDocument>
+    ): EmbeddingBatchResult {
+        val formattedQuery = if (query != null) {
+            formatQueryInput(query) ?: return emptyBatchResult(documents.size)
+        } else {
+            null
+        }
+        val formattedDocs = documents.map { doc -> formatDocumentInput(doc.title, doc.text) }
+        if (formattedQuery == null && formattedDocs.all { it == null }) {
+            return emptyBatchResult(documents.size)
+        }
+        return computeBatchWithLifecycle(
+            formattedQuery = formattedQuery,
+            formattedDocuments = formattedDocs
+        )
     }
 
     override suspend fun unloadEmbeddingModel() {
@@ -179,32 +205,76 @@ class LiteRtEmbeddingEngine(
         }
     }
 
-    private suspend fun computeWithLifecycle(formattedInput: String): FloatArray? {
+    private fun formatQueryInput(query: String): String? {
+        val cleanQuery = Gemma4InputSanitizer.sanitize(query).trim()
+        if (cleanQuery.isEmpty()) return null
+        return "task: search query | query: $cleanQuery"
+    }
+
+    private fun formatDocumentInput(title: String, text: String): String? {
+        val cleanTitle = Gemma4InputSanitizer.sanitize(title).trim()
+        val cleanText = Gemma4InputSanitizer.sanitize(text).trim()
+        if (cleanTitle.isEmpty() && cleanText.isEmpty()) return null
+        return "title: ${cleanTitle.ifBlank { "none" }} | text: $cleanText"
+    }
+
+    private fun emptyBatchResult(documentCount: Int): EmbeddingBatchResult =
+        EmbeddingBatchResult(
+            queryEmbedding = null,
+            documentEmbeddings = List(documentCount) { null }
+        )
+
+    private suspend fun computeBatchWithLifecycle(
+        formattedQuery: String?,
+        formattedDocuments: List<String?>
+    ): EmbeddingBatchResult {
         if (lifecycleManager.currentThermalState() == ThermalState.SEVERE_OR_HIGHER) {
             unloadEmbeddingModel()
-            return null
+            return emptyBatchResult(formattedDocuments.size)
         }
 
         val modelPath = modelPathProvider()
         if (modelPath.isNullOrBlank() || !File(modelPath).let { it.exists() && it.isFile }) {
-            return null
+            return emptyBatchResult(formattedDocuments.size)
         }
 
         coordinator?.onBeforeLoad(ModelSlot.EMBEDDING_ENGINE)
 
         return embeddingMutex.withLock {
-            if (lifecycleManager.currentThermalState() == ThermalState.SEVERE_OR_HIGHER) {
-                runtimeAdapter.unload()
-                coordinator?.markUnloaded(ModelSlot.EMBEDDING_ENGINE)
-                return@withLock null
-            }
+            var abortedForSevereThermal = false
+            var queryResult: FloatArray? = null
+            val docResults = arrayOfNulls<FloatArray>(formattedDocuments.size)
 
             try {
                 lifecycleManager.onEnsureLoaded(ModelSlot.EMBEDDING_ENGINE) {
                     runtimeAdapter.ensureLoaded(modelPath)
                     coordinator?.markLoaded(ModelSlot.EMBEDDING_ENGINE)
                 }
-                runtimeAdapter.computeEmbedding(formattedInput)
+
+                if (formattedQuery != null) {
+                    currentCoroutineContext().ensureActive()
+                    queryResult = runtimeAdapter.computeEmbedding(formattedQuery)
+                    if (queryResult == null) {
+                        return@withLock emptyBatchResult(formattedDocuments.size)
+                    }
+                }
+
+                for (index in formattedDocuments.indices) {
+                    currentCoroutineContext().ensureActive()
+                    if (index > 0 && index % THERMAL_CHECK_INTERVAL == 0 &&
+                        lifecycleManager.currentThermalState() == ThermalState.SEVERE_OR_HIGHER
+                    ) {
+                        abortedForSevereThermal = true
+                        break
+                    }
+                    val docInput = formattedDocuments[index] ?: continue
+                    docResults[index] = runtimeAdapter.computeEmbedding(docInput)
+                }
+
+                EmbeddingBatchResult(
+                    queryEmbedding = queryResult,
+                    documentEmbeddings = docResults.toList()
+                )
             } catch (ce: CancellationException) {
                 if (!runtimeAdapter.isLoaded()) {
                     coordinator?.markUnloaded(ModelSlot.EMBEDDING_ENGINE)
@@ -214,10 +284,20 @@ class LiteRtEmbeddingEngine(
                 if (!runtimeAdapter.isLoaded()) {
                     coordinator?.markUnloaded(ModelSlot.EMBEDDING_ENGINE)
                 }
-                null
+                EmbeddingBatchResult(
+                    queryEmbedding = queryResult,
+                    documentEmbeddings = docResults.toList()
+                )
             } finally {
                 withContext(NonCancellable) {
-                    scheduleIdleUnloadLocked()
+                    if (abortedForSevereThermal) {
+                        lifecycleManager.forceUnload(ModelSlot.EMBEDDING_ENGINE) {
+                            runtimeAdapter.unload()
+                        }
+                        coordinator?.markUnloaded(ModelSlot.EMBEDDING_ENGINE)
+                    } else {
+                        scheduleIdleUnloadLocked()
+                    }
                 }
             }
         }
@@ -253,5 +333,8 @@ class LiteRtEmbeddingEngine(
     private companion object {
         /** Grace window keeping the ~300M embedding model resident across a burst of calls. */
         const val EMBEDDING_BURST_IDLE_TIMEOUT_SEC: Int = 15
+
+        /** Number of document items between mid-batch severe thermal checks. */
+        const val THERMAL_CHECK_INTERVAL: Int = 8
     }
 }
