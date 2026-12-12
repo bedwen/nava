@@ -460,7 +460,7 @@ class NavaShareSheetViewModel(
                     AuditLogEntry(
                         timestampEpochMs = now,
                         toolName = AutomationToolNames.SCHEDULE_REMINDER,
-                        targetId = ToolTargetIds.CLOCK,
+                        targetId = ToolTargetIds.REMINDERS,
                         actionSummary = "Rejected unsafe Stage 2 date extraction from shared text",
                         provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                         decision = "SECURITY_REJECTED"
@@ -522,7 +522,7 @@ class NavaShareSheetViewModel(
         vmScope.launch {
             val now = clockMs()
             val level = container.permissionProfileManager.evaluateCapability(
-                targetId = ToolTargetIds.CLOCK,
+                targetId = ToolTargetIds.REMINDERS,
                 capability = AtomicCapability.CREATE_DRAFT
             )
             if (!level.isAllowed) {
@@ -530,7 +530,7 @@ class NavaShareSheetViewModel(
                     AuditLogEntry(
                         timestampEpochMs = now,
                         toolName = AutomationToolNames.SCHEDULE_REMINDER,
-                        targetId = ToolTargetIds.CLOCK,
+                        targetId = ToolTargetIds.REMINDERS,
                         actionSummary = "Blocked shared reminder confirmation under Default-Deny permission profile",
                         provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                         decision = "PERMISSION_DENIED"
@@ -540,7 +540,7 @@ class NavaShareSheetViewModel(
                     it.copy(
                         isBusy = false,
                         activeActionLabel = null,
-                        errorMessage = "Clock CREATE_DRAFT permission is disabled. Enable it in Permissions."
+                        errorMessage = "Reminders CREATE_DRAFT permission is disabled. Enable it in Permissions."
                     )
                 }
                 return@launch
@@ -604,7 +604,7 @@ class NavaShareSheetViewModel(
                     AuditLogEntry(
                         timestampEpochMs = now,
                         toolName = AutomationToolNames.SCHEDULE_REMINDER,
-                        targetId = ToolTargetIds.CLOCK,
+                        targetId = ToolTargetIds.REMINDERS,
                         actionSummary = "Failed to schedule extracted share reminder $reminderId",
                         provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                         decision = "PLATFORM_UNAVAILABLE"
@@ -624,7 +624,7 @@ class NavaShareSheetViewModel(
                 AuditLogEntry(
                     timestampEpochMs = now,
                     toolName = AutomationToolNames.SCHEDULE_REMINDER,
-                    targetId = ToolTargetIds.CLOCK,
+                    targetId = ToolTargetIds.REMINDERS,
                     actionSummary = "Scheduled extracted share reminder $reminderId",
                     provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                     decision = "SUCCESS"
