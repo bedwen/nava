@@ -85,8 +85,6 @@ import com.nava.app.locale.NavaMessageRenderer
 import com.nava.app.security.BiometricPromptLabels
 import com.nava.app.ui.canvas.DualCoreNeuralCanvas
 import com.nava.app.ui.components.NavaIcons
-import com.nava.app.ui.components.NavaSegmentedTab
-import com.nava.app.ui.components.NavaSegmentedTabBar
 import com.nava.app.ui.confirmation.ActionConfirmationBottomSheet
 import com.nava.app.ui.theme.NavaColors
 import com.nava.app.ui.theme.NavaExtendedColors
@@ -202,17 +200,44 @@ fun NavaHubScreen(
             .imePadding()
     ) {
         // Mode Switcher: Work (hybrid router + tools + FunctionGemma/Embedding) vs Chat (direct Gemma 4 E2B)
-        NavaSegmentedTabBar(
-            tabs = listOf(
-                NavaSegmentedTab(HubWorkMode.WORK, stringResource(R.string.hub_mode_work)),
-                NavaSegmentedTab(HubWorkMode.CHAT, stringResource(R.string.hub_mode_chat))
-            ),
-            selectedId = state.workMode,
-            onTabSelected = { viewModel.setWorkMode(it) },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            containerPadding = 3.dp,
-            tabVerticalPadding = 8.dp
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .background(colors.bgLinen, RoundedCornerShape(12.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(
+                HubWorkMode.WORK to stringResource(R.string.hub_mode_work),
+                HubWorkMode.CHAT to stringResource(R.string.hub_mode_chat)
+            ).forEach { (mode, label) ->
+                val isSelected = state.workMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            color = if (isSelected) colors.surfaceCard else Color.Transparent,
+                            shape = RoundedCornerShape(9.dp)
+                        )
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.setWorkMode(mode)
+                        }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) colors.accentOnSurface else colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
 
         if (state.workMode == HubWorkMode.CHAT) {
             Text(

@@ -60,8 +60,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
-import com.nava.app.ui.components.NavaSegmentedTab
-import com.nava.app.ui.components.NavaSegmentedTabBar
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.ConfirmationLevel
@@ -278,21 +276,48 @@ fun PermissionProfilesScreen(
         }
 
         // 2-Tab Segmented Selector: Features vs Installed Apps
-        val appsTabLabel = if (permittedAppsCount > 0) {
-            "${stringResource(R.string.profile_tab_apps)} ($permittedAppsCount)"
-        } else {
-            stringResource(R.string.profile_tab_apps)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.bgLinen, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            val appsTabLabel = if (permittedAppsCount > 0) {
+                "${stringResource(R.string.profile_tab_apps)} ($permittedAppsCount)"
+            } else {
+                stringResource(R.string.profile_tab_apps)
+            }
+            listOf(
+                TAB_FEATURES to stringResource(R.string.profile_tab_features),
+                TAB_APPS to appsTabLabel
+            ).forEach { (tabId, label) ->
+                val isTabSelected = selectedTab == tabId
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            color = if (isTabSelected) colors.surfaceCard else Color.Transparent,
+                            shape = RoundedCornerShape(9.dp)
+                        )
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            selectedTab = tabId
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isTabSelected) colors.accentOnSurface else colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
-        NavaSegmentedTabBar(
-            tabs = listOf(
-                NavaSegmentedTab(TAB_FEATURES, stringResource(R.string.profile_tab_features)),
-                NavaSegmentedTab(TAB_APPS, appsTabLabel)
-            ),
-            selectedId = selectedTab,
-            onTabSelected = { selectedTab = it },
-            containerPadding = 4.dp,
-            tabVerticalPadding = 9.dp
-        )
 
         state.errorMessage?.let { err ->
             Surface(
