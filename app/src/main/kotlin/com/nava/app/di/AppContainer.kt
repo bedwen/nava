@@ -776,7 +776,7 @@ class AppContainer internal constructor(
                 add(smsDraftTool)                        // 1: create_sms_draft
                 addAll(callIntentTools)                  // 2: dial_call, place_call
                 add(notificationSummaryTool)             // 1: summarize_notifications
-                addAll(notificationWatcherTools)         // 2: create_notification_watcher, manage_notification_watchers
+                addAll(notificationWatcherTools)         // 3: create_notification_watcher, manage_notification_watchers, modify_notification_watcher
                 add(dailyBriefingTool)                   // 1: daily_briefing
                 addAll(audioDndTool.allTools())          // 2: set_dnd, set_volume
                 add(appLaunchTool)                       // 1: launch_app

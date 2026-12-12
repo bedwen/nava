@@ -65,6 +65,7 @@ class CanonicalToolTargetResolverTest {
             "summarize_notifications" to "system.notifications",
             "create_notification_watcher" to "system.notifications",
             "manage_notification_watchers" to "system.notifications",
+            "modify_notification_watcher" to "system.notifications",
             "daily_briefing" to "system.notifications",
             "set_dnd" to "system.audio_dnd",
             "set_volume" to "system.audio_dnd",

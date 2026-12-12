@@ -536,7 +536,11 @@ private fun NavaAssistantModalSheetContent(
                                     } else {
                                         stringResource(R.string.voice_title)
                                     },
-                                    tint = Color.White,
+                                    tint = if (isListening) {
+                                        colors.onUntrustedAccent
+                                    } else {
+                                        colors.onTrustNavy
+                                    },
                                     modifier = Modifier.size(20.dp)
                                 )
                             }

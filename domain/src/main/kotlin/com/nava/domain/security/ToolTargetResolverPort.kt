@@ -185,6 +185,7 @@ class CanonicalToolTargetResolver(
             "summarize_notifications" to TARGET_NOTIFICATIONS,
             "create_notification_watcher" to TARGET_NOTIFICATIONS,
             "manage_notification_watchers" to TARGET_NOTIFICATIONS,
+            "modify_notification_watcher" to TARGET_NOTIFICATIONS,
             "daily_briefing" to TARGET_NOTIFICATIONS,
 
             // Audio & DND
