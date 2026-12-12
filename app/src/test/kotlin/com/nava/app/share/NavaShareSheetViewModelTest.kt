@@ -9,6 +9,7 @@ import com.nava.core.ai.prompt.Gemma4PromptFormat
 import com.nava.domain.security.DataProvenance
 import com.nava.domain.security.PermissionProfile
 import com.nava.domain.security.SensitiveSlotKind
+import com.nava.feature.automations.common.AutomationToolNames
 import com.nava.feature.automations.common.ToolTargetIds
 import java.io.File
 import java.nio.file.Files
@@ -231,7 +232,7 @@ class NavaShareSheetViewModelTest {
             ioDispatcher = Dispatchers.Unconfined
         )
         container.manageProfilesUseCase.assignTarget(
-            targetId = ToolTargetIds.CLOCK,
+            targetId = ToolTargetIds.REMINDERS,
             profileId = PermissionProfile.SAFE_DRAFT_PROFILE_ID,
             nowEpochMs = nowMs
         )
@@ -272,7 +273,57 @@ class NavaShareSheetViewModelTest {
         assertTrue(
             recentAudits.any {
                 it.decision == "SUCCESS" &&
-                    it.targetId == ToolTargetIds.CLOCK &&
+                    it.targetId == ToolTargetIds.REMINDERS &&
+                    it.provenance == DataProvenance.UNTRUSTED_EXTERNAL
+            }
+        )
+    }
+
+    @Test
+    fun confirmExtractedReminderDraft_blocksWhenOnlyClockIsPermitted_andAuditsRemindersDenied() = runTest {
+        val nowMs = 1_760_000_000_000L
+        val container = AppContainer.createForTesting(
+            vaultDir = tempVaultDir,
+            modelsDir = tempModelsDir,
+            clockMs = { nowMs },
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        // Grant only CLOCK while REMINDERS remains Default-Deny (DISABLED)
+        container.manageProfilesUseCase.assignTarget(
+            targetId = ToolTargetIds.CLOCK,
+            profileId = PermissionProfile.SAFE_DRAFT_PROFILE_ID,
+            nowEpochMs = nowMs
+        )
+
+        val vm = NavaShareSheetViewModel(
+            container = container,
+            dispatcher = Dispatchers.Unconfined,
+            clockMs = { nowMs }
+        )
+
+        vm.ingestSharedText(
+            rawText = "Team sync 2026-12-20T10:00:00",
+            rawSubject = "Team sync"
+        )
+        vm.extractDateDraft()
+        assertNotNull(vm.uiState.value.extractedDraft)
+
+        vm.confirmExtractedReminderDraft()
+
+        val state = vm.uiState.value
+        assertFalse(state.isSavedOrConfirmed)
+        assertEquals(
+            "Reminders CREATE_DRAFT permission is disabled. Enable it in Permissions.",
+            state.errorMessage
+        )
+        assertTrue(container.scheduledReminderDao.listAllReminders().isEmpty())
+
+        val recentAudits = container.auditLogDao.queryRecent(10)
+        assertTrue(
+            recentAudits.any {
+                it.decision == "PERMISSION_DENIED" &&
+                    it.toolName == AutomationToolNames.SCHEDULE_REMINDER &&
+                    it.targetId == ToolTargetIds.REMINDERS &&
                     it.provenance == DataProvenance.UNTRUSTED_EXTERNAL
             }
         )

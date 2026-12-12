@@ -335,6 +335,7 @@ class PhaseBAndCRedTeamTest {
         val securityAudit = container.auditLogDao.queryRecent(10).lastOrNull()
         assertNotNull(securityAudit)
         assertEquals("SECURITY_REJECTED", securityAudit!!.decision)
+        assertEquals(ToolTargetIds.REMINDERS, securityAudit.targetId)
         assertEquals(DataProvenance.UNTRUSTED_EXTERNAL, securityAudit.provenance)
 
         // Path 3: Model unavailable fallback still stages draft without auto-scheduling
@@ -344,14 +345,14 @@ class PhaseBAndCRedTeamTest {
         assertTrue(container.scheduledReminderDao.listAllReminders().isEmpty())
         assertEquals(0, calendarGateway.totalWriteCalls())
 
-        // Default-Deny blocks confirmExtractedReminderDraft until CLOCK CREATE_DRAFT is permitted
+        // Default-Deny blocks confirmExtractedReminderDraft until REMINDERS CREATE_DRAFT is permitted
         vm.confirmExtractedReminderDraft()
         assertTrue(container.scheduledReminderDao.listAllReminders().isEmpty())
         assertNotNull(vm.uiState.value.errorMessage)
 
-        // Explicit user confirmation persists reminder only after CLOCK permission grant
+        // Explicit user confirmation persists reminder only after REMINDERS permission grant
         container.manageProfilesUseCase.assignTarget(
-            targetId = ToolTargetIds.CLOCK,
+            targetId = ToolTargetIds.REMINDERS,
             profileId = PermissionProfile.SAFE_DRAFT_PROFILE_ID,
             nowEpochMs = nowMs
         )
