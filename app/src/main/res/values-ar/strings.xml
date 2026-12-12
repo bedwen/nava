@@ -440,4 +440,6 @@
     <string name="memory_section_title">ما أتذكره</string>
     <string name="memory_section_empty">لا شيء بعد. قل \"تذكر أن ...\" وسيحفظه نافا مشفرًا على هذا الجهاز.</string>
     <string name="memory_forget">انسَ</string>
+    <string name="a11y_state_expanded">موسّع</string>
+    <string name="a11y_state_collapsed">مطوي</string>
 </resources>

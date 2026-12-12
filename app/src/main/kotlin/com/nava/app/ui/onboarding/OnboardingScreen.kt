@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaRadioRow
 import com.nava.app.ui.theme.NavaExtendedColors
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.ai.RamTier
@@ -285,82 +287,32 @@ fun OnboardingScreen(
                         }
 
                         val visibleLanguages = state.filteredLanguages.take(25)
-                        for (entry in visibleLanguages) {
-                            HorizontalDivider(thickness = 0.5.dp, color = colors.borderStone)
-                            val isSelected = entry.bcp47Tag.equals(
-                                state.activeLocaleTag,
-                                ignoreCase = true
-                            )
-                            val displayName = "${entry.nativeName} (${entry.englishName})"
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        if (isSelected) {
-                                            colors.navIndicator.copy(alpha = 0.55f)
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    )
-                                    .clickable {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectableGroup()
+                        ) {
+                            for (entry in visibleLanguages) {
+                                HorizontalDivider(thickness = 0.5.dp, color = colors.borderStone)
+                                val isSelected = entry.bcp47Tag.equals(
+                                    state.activeLocaleTag,
+                                    ignoreCase = true
+                                )
+                                val displayName = "${entry.nativeName} (${entry.englishName})"
+                                NavaRadioRow(
+                                    title = bidiFormatter.wrapText(displayName, activeLocale),
+                                    subtitle = bidiFormatter.wrapLtrToken(
+                                        entry.bcp47Tag,
+                                        activeLocale
+                                    ),
+                                    selected = isSelected,
+                                    onClick = {
                                         haptics.performHapticFeedback(
                                             HapticFeedbackType.TextHandleMove
                                         )
                                         viewModel.selectLanguage(entry.bcp47Tag)
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp)
-                                ) {
-                                    Text(
-                                        text = bidiFormatter.wrapText(displayName, activeLocale),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) {
-                                            FontWeight.SemiBold
-                                        } else {
-                                            FontWeight.Normal
-                                        },
-                                        color = colors.inkPrimary
-                                    )
-                                    Text(
-                                        text = bidiFormatter.wrapLtrToken(
-                                            entry.bcp47Tag,
-                                            activeLocale
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = colors.inkMuted
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (isSelected) 2.dp else 1.5.dp,
-                                            color = if (isSelected) {
-                                                colors.trustNavyTint
-                                            } else {
-                                                colors.borderStone
-                                            },
-                                            shape = CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.trustNavyTint)
-                                        )
-                                    }
-                                }
+                                )
                             }
                         }
                     }

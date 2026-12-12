@@ -440,4 +440,6 @@
     <string name="memory_section_title">WHAT I REMEMBER</string>
     <string name="memory_section_empty">Nothing yet. Say \"remember that ...\" and Nava keeps it here, encrypted on this device.</string>
     <string name="memory_forget">Forget</string>
+    <string name="a11y_state_expanded">Expanded</string>
+    <string name="a11y_state_collapsed">Collapsed</string>
 </resources>

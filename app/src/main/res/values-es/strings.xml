@@ -440,4 +440,6 @@
     <string name="memory_section_title">LO QUE RECUERDO</string>
     <string name="memory_section_empty">Nada todavía. Di \"recuerda que ...\" y Nava lo guardará cifrado en este dispositivo.</string>
     <string name="memory_forget">Olvidar</string>
+    <string name="a11y_state_expanded">Expandido</string>
+    <string name="a11y_state_collapsed">Contraído</string>
 </resources>
