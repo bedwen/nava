@@ -398,7 +398,7 @@ sealed class SafDirectoryTool(
         metadata = ToolMetadata(
             name = AutomationToolNames.SAF_WRITE,
             displayNameKey = "action_saf_file_written",
-            description = "Writes or overwrites a document inside a granted SAF directory",
+            description = "Creates a new document inside a granted SAF directory (create-only; refuses to overwrite existing documents)",
             category = ToolCategory.NOTES_FILES,
             requiredCapability = AtomicCapability.CREATE_DRAFT,
             schemaVersion = 1,
@@ -433,7 +433,7 @@ sealed class SafDirectoryTool(
                 ),
                 ToolSchemaField(
                     name = FIELD_OVERWRITE,
-                    description = "Whether to overwrite an existing document",
+                    description = "Must be false or omitted; saf_write is create-only and refuses overwrites",
                     required = false,
                     slotKind = SensitiveSlotKind.TEXT_BODY,
                     valueType = SlotValueType.BOOLEAN
@@ -596,7 +596,81 @@ sealed class SafDirectoryTool(
             }
 
             val mimeType = ToolArgumentReader.getString(arguments, FIELD_MIME_TYPE)?.value ?: "text/plain"
-            val overwrite = ToolArgumentReader.getBoolean(arguments, FIELD_OVERWRITE)?.value ?: true
+            val overwrite = ToolArgumentReader.getBoolean(arguments, FIELD_OVERWRITE)?.value ?: false
+            if (overwrite) {
+                recordSafAudit(
+                    timestampMs = nowMs,
+                    treeUri = rawTreeUri,
+                    actionSummary = "Security violation: saf_write overwrite rejected for '$rawFileName' in $rawTreeUri",
+                    provenance = ToolArgumentReader.worstProvenance(arguments),
+                    decision = ToolArgumentReader.ERROR_OVERWRITE_FORBIDDEN
+                )
+                return ToolArgumentReader.securityFailure(
+                    reasonCode = ToolArgumentReader.ERROR_OVERWRITE_FORBIDDEN,
+                    message = UserMessage(
+                        key = MessageKey.ERROR_PERMISSION_DENIED,
+                        args = listOf(
+                            MessageArg.Text(ToolTargetIds.forSafTree(rawTreeUri)),
+                            MessageArg.Text(AtomicCapability.MODIFY_DELETE_SEND.name)
+                        )
+                    )
+                )
+            }
+
+            when (val listing = safGateway.listDocuments(rawTreeUri)) {
+                is SafGatewayResult.Success -> {
+                    if (listing.value.any { it.displayName == rawFileName }) {
+                        recordSafAudit(
+                            timestampMs = nowMs,
+                            treeUri = rawTreeUri,
+                            actionSummary = "Refused to overwrite existing SAF document: $rawFileName in $rawTreeUri",
+                            provenance = ToolArgumentReader.worstProvenance(arguments),
+                            decision = ToolArgumentReader.ERROR_ALREADY_EXISTS
+                        )
+                        return ToolResult.Failure(
+                            message = UserMessage(
+                                key = MessageKey.ERROR_PLATFORM_UNAVAILABLE,
+                                args = listOf(MessageArg.Text("Document '$rawFileName' already exists; saf_write is create-only"))
+                            ),
+                            errorCode = ToolArgumentReader.ERROR_ALREADY_EXISTS,
+                            isSecurityViolation = false
+                        )
+                    }
+                }
+
+                is SafGatewayResult.GrantMissing -> {
+                    recordSafAudit(
+                        timestampMs = nowMs,
+                        treeUri = rawTreeUri,
+                        actionSummary = "SAF grant missing during pre-write check: $rawTreeUri",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_SAF_GRANT_MISSING
+                    )
+                    return ToolResult.Failure(
+                        message = UserMessage(
+                            key = MessageKey.ERROR_SAF_GRANT_MISSING,
+                            args = listOf(MessageArg.Text(rawTreeUri))
+                        ),
+                        errorCode = ToolArgumentReader.ERROR_SAF_GRANT_MISSING
+                    )
+                }
+
+                is SafGatewayResult.NotFound -> {
+                    return ToolArgumentReader.notFoundFailure(rawFileName)
+                }
+
+                is SafGatewayResult.Unavailable -> {
+                    recordSafAudit(
+                        timestampMs = nowMs,
+                        treeUri = rawTreeUri,
+                        actionSummary = "SAF directory check unavailable before write: ${listing.reason}",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_PLATFORM_UNAVAILABLE
+                    )
+                    return ToolArgumentReader.platformUnavailableFailure(listing.reason)
+                }
+            }
+
             val contentBytes = contentTainted.value.toByteArray(Charsets.UTF_8)
 
             return when (val writeResult = safGateway.writeDocument(
@@ -604,7 +678,7 @@ sealed class SafDirectoryTool(
                 fileName = rawFileName,
                 mimeType = mimeType,
                 content = contentBytes,
-                overwrite = overwrite
+                overwrite = false
             )) {
                 is SafGatewayResult.Success -> {
                     recordSafAudit(
