@@ -3,12 +3,18 @@ package com.nava.app.ui.canvas
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -17,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -31,8 +39,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -240,19 +246,39 @@ fun DualCoreNeuralCanvas(
                         val nodeLabel = neuronLabels[nodeId].orEmpty().ifBlank { nodeId.name }
                         val targetOffsetX = (buffers.nodeX[idx] - halfTouchTargetPx).roundToInt()
                         val targetOffsetY = (buffers.nodeY[idx] - halfTouchTargetPx).roundToInt()
-                        Box(
-                            modifier = Modifier
-                                .offset { IntOffset(targetOffsetX, targetOffsetY) }
-                                .size(MIN_TOUCH_TARGET_DP)
-                                .semantics {
-                                    contentDescription = nodeLabel
-                                    role = Role.Button
-                                    onClick(label = nodeLabel) {
+                        key(nodeId) {
+                            val nodeInteraction = remember { MutableInteractionSource() }
+                            val isFocused by nodeInteraction.collectIsFocusedAsState()
+                            Box(
+                                modifier = Modifier
+                                    .offset { IntOffset(targetOffsetX, targetOffsetY) }
+                                    .size(MIN_TOUCH_TARGET_DP)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isFocused) {
+                                            Modifier.border(
+                                                width = FOCUS_RING_WIDTH_DP,
+                                                color = palette.nodeStrokeActive,
+                                                shape = CircleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable(
+                                        interactionSource = nodeInteraction,
+                                        indication = null,
+                                        onClickLabel = nodeLabel,
+                                        role = Role.Button
+                                    ) {
                                         latestOnNeuronTapped(nodeId)
-                                        true
                                     }
-                                }
-                        )
+                                    .focusable(interactionSource = nodeInteraction)
+                                    .semantics {
+                                        contentDescription = nodeLabel
+                                    }
+                            )
+                        }
                     }
                 }
             }
@@ -299,6 +325,7 @@ fun DualCoreNeuralCanvas(
 }
 
 private val MIN_TOUCH_TARGET_DP = 48.dp
+private val FOCUS_RING_WIDTH_DP = 2.dp
 private const val DEFAULT_FIRST_FRAME_DELTA_MS: Long = 16L
 
 /** ~30 FPS pacing for the ambient inner-core glow while the LLM is decoding. */
