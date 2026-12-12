@@ -33,9 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,13 +53,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +63,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +74,7 @@ import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.locale.NavaMessageRenderer
 import com.nava.app.security.BiometricPromptLabels
 import com.nava.app.ui.canvas.DualCoreNeuralCanvas
+import com.nava.app.ui.components.NavaCommandInput
 import com.nava.app.ui.components.NavaIcons
 import com.nava.app.ui.confirmation.ActionConfirmationBottomSheet
 import com.nava.app.ui.theme.NavaColors
@@ -851,7 +842,7 @@ private fun HubAlertBanners(
 }
 
 @Composable
-private fun HubCommandDock(
+internal fun HubCommandDock(
     queryInput: String,
     isProcessing: Boolean,
     activeLocaleTag: String,
@@ -882,90 +873,49 @@ private fun HubCommandDock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .background(colors.surfaceCard, RoundedCornerShape(24.dp))
-                    .border(1.dp, colors.borderStone, RoundedCornerShape(24.dp))
-                    .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = bidiFormatter.wrapLtrToken(
-                        activeLocaleTag.uppercase(Locale.ROOT),
-                        activeLocale
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.inkMuted,
-                    modifier = Modifier.padding(end = 2.dp)
-                )
-
-                BasicTextField(
-                    value = queryInput,
-                    onValueChange = onQueryInputChanged,
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(commandFocusRequester)
-                        .onFocusChanged { focusState ->
-                            if (focusState.isFocused) onCommandFieldFocused()
-                        }
-                        // A hardware Enter submits on key-up and consumes both halves of the key
-                        // press. Otherwise submit clears focus on key-down, focus moves to the next
-                        // focusable control (the audit log button) and the key-up clicks it.
-                        .onPreviewKeyEvent { event ->
-                            if (event.key == Key.Enter || event.key == Key.NumPadEnter) {
-                                if (event.type == KeyEventType.KeyUp && canSend) onSubmitQuery()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        .padding(vertical = 8.dp),
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.inkPrimary),
-                    cursorBrush = SolidColor(colors.trustNavyTint),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            if (canSend) {
-                                onSubmitQuery()
-                            }
-                        }
-                    ),
-                    decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (queryInput.isEmpty()) {
-                                Text(
-                                    text = inputHint,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            innerTextField()
-                        }
-                    }
-                )
-
-                IconButton(
-                    onClick = onVoiceButtonClicked,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isListening) NavaIcons.Close else NavaIcons.VoiceSpectrum,
-                        contentDescription = if (isListening) {
-                            stringResource(R.string.hub_voice_stop)
-                        } else {
-                            stringResource(R.string.voice_title)
-                        },
-                        tint = if (isListening) colors.untrustedAccent else colors.inkSecondary,
-                        modifier = Modifier.size(18.dp)
+            NavaCommandInput(
+                value = queryInput,
+                onValueChange = onQueryInputChanged,
+                label = stringResource(R.string.hub_command_label),
+                placeholder = inputHint,
+                canSend = canSend,
+                onSubmit = onSubmitQuery,
+                modifier = Modifier.weight(1f),
+                inputModifier = Modifier
+                    .focusRequester(commandFocusRequester)
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) onCommandFieldFocused()
+                    },
+                leadingContent = {
+                    Text(
+                        text = bidiFormatter.wrapLtrToken(
+                            activeLocaleTag.uppercase(Locale.ROOT),
+                            activeLocale
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.inkMuted,
+                        modifier = Modifier.padding(end = 2.dp)
                     )
+                },
+                trailingContent = {
+                    IconButton(
+                        onClick = onVoiceButtonClicked,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isListening) NavaIcons.Close else NavaIcons.VoiceSpectrum,
+                            contentDescription = if (isListening) {
+                                stringResource(R.string.hub_voice_stop)
+                            } else {
+                                stringResource(R.string.voice_title)
+                            },
+                            tint = if (isListening) colors.untrustedAccent else colors.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
-            }
+            )
 
             Surface(
                 onClick = onSubmitQuery,

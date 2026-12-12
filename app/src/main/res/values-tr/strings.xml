@@ -94,6 +94,7 @@
     <string name="hub_chip_meeting">Mesajlardan toplantı ekle</string>
     <string name="hub_chip_alarm_note">08:30 alarm ve not</string>
     <string name="hub_chip_night_routine">Gece şarj rutini</string>
+    <string name="hub_command_label">Komut girişi</string>
     <string name="hub_command_placeholder">Nava\'ya çevrimdışı sor...</string>
     <string name="hub_send_command">Komutu gönder</string>
     <string name="hub_hud_sleep">Katman: Uyku (0 FPS)</string>
@@ -189,6 +190,7 @@
     <string name="settings_tier_0_low_memory_notice">Cihazda 6 GB\'tan az RAM var (Aşama 0). Düşük bellekli belirlenimci modda çalışıyor.</string>
     <string name="settings_e2b_to_e4b_quality_banner">Donanımınız Gemma 4 E4B\'yi destekliyor. Daha yüksek akıl yürütme kalitesi için E4B ağırlıklarını içe aktarın.</string>
     <string name="settings_language_title">Asistan Dili</string>
+    <string name="language_search_label">Dillerde ara</string>
     <string name="settings_theme_title">Tema</string>
     <string name="settings_theme_dark">Koyu</string>
     <string name="settings_theme_light">Açık</string>
@@ -299,6 +301,7 @@
     <string name="profile_policy_label">Etkin Politika</string>
     <string name="profile_apply_all_core_targets">Profili Tüm Temel Hedeflere Uygula</string>
     <string name="profile_installed_apps_title">Yüklü Uygulamalar</string>
+    <string name="profile_installed_apps_search_label">Yüklü uygulamalarda ara</string>
     <string name="profile_installed_apps_search">Yüklü uygulamalarda ara...</string>
     <string name="profile_installed_apps_empty">Eşleşen yüklü uygulama bulunamadı</string>
     <string name="perm_banner_post_notifications">Hatırlatıcıları ve brifing uyarılarını yayınlamak için bildirim izni gereklidir.</string>
@@ -399,8 +402,11 @@
     <string name="watcher_section_title">Bildirim Nöbetçileri</string>
     <string name="watcher_add_button">Nöbetçi Ekle</string>
     <string name="watcher_save_button">Nöbetçiyi Kaydet</string>
+    <string name="watcher_keywords_label">Anahtar kelimeler</string>
     <string name="watcher_keywords_placeholder">Anahtar kelimeler (ör. fatura, kargo)</string>
+    <string name="watcher_sender_label">Gönderen</string>
     <string name="watcher_sender_placeholder">Gönderen (opsiyonel)</string>
+    <string name="watcher_app_label">Uygulama</string>
     <string name="watcher_app_placeholder">Uygulama (ör. gmail, sms)</string>
     <string name="watcher_empty_hint">Aktif nöbetçi yok. Nava\'ya önemli bir mail veya mesaj geldiğinde haber vermesini söyleyebilirsiniz.</string>
     <string name="audit_tool_watcher_created">Bildirim nöbetçisi kuruldu</string>

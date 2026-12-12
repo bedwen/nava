@@ -23,8 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +47,7 @@ import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.locale.NavaMessageRenderer
 import com.nava.app.security.PendingConfirmationItem
 import com.nava.app.security.PendingConfirmationSource
+import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.security.DataProvenance
 import java.util.Locale
@@ -349,17 +348,24 @@ fun ActionConfirmationCard(
                                     .padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                val showSlotEditor = isEditing && isEditable
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = if (showSlotEditor) {
+                                        Arrangement.End
+                                    } else {
+                                        Arrangement.SpaceBetween
+                                    },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = slot.slotName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = colors.trustNavyTint
-                                    )
+                                    if (!showSlotEditor) {
+                                        Text(
+                                            text = slot.slotName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = colors.trustNavyTint
+                                        )
+                                    }
                                     Text(
                                         text = slot.provenanceBadgeText,
                                         style = MaterialTheme.typography.labelSmall,
@@ -372,26 +378,21 @@ fun ActionConfirmationCard(
                                     )
                                 }
 
-                                if (isEditing && isEditable) {
+                                if (showSlotEditor) {
                                     val currentDraft =
                                         draftValues[rawSlotKey] ?: slot.rawCanonicalValue
-                                    OutlinedTextField(
+                                    NavaTextField(
                                         value = currentDraft,
                                         onValueChange = { updated ->
                                             draftValues[rawSlotKey] = updated
                                             onEditSlot(item.requestId, rawSlotKey, updated)
                                         },
+                                        label = slot.slotName,
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                                             fontFamily = FontFamily.Monospace,
                                             color = colors.inkPrimary
-                                        ),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = colors.trustNavyTint,
-                                            unfocusedBorderColor = colors.borderStone,
-                                            focusedContainerColor = colors.surfaceCard,
-                                            unfocusedContainerColor = colors.surfaceCard
                                         )
                                     )
                                 } else {

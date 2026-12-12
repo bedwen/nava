@@ -94,6 +94,7 @@
     <string name="hub_chip_meeting">Add meeting from messages</string>
     <string name="hub_chip_alarm_note">08:30 alarm &amp; note</string>
     <string name="hub_chip_night_routine">Night charge routine</string>
+    <string name="hub_command_label">Command input</string>
     <string name="hub_command_placeholder">Ask Nava offline...</string>
     <string name="hub_send_command">Send command</string>
     <string name="hub_hud_sleep">Layer: Sleep (0 FPS)</string>
@@ -189,6 +190,7 @@
     <string name="settings_tier_0_low_memory_notice">Device has less than 6 GB RAM (Tier 0). Operating in low-memory deterministic mode.</string>
     <string name="settings_e2b_to_e4b_quality_banner">Your hardware supports Gemma 4 E4B. Import E4B weights for higher reasoning quality.</string>
     <string name="settings_language_title">Assistant Language</string>
+    <string name="language_search_label">Search languages</string>
     <string name="settings_theme_title">Theme</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_light">Light</string>
@@ -299,6 +301,7 @@
     <string name="profile_policy_label">Active Policy</string>
     <string name="profile_apply_all_core_targets">Apply Profile to All Core Targets</string>
     <string name="profile_installed_apps_title">Installed Applications</string>
+    <string name="profile_installed_apps_search_label">Search installed apps</string>
     <string name="profile_installed_apps_search">Search installed apps...</string>
     <string name="profile_installed_apps_empty">No matching installed applications found</string>
     <string name="perm_banner_post_notifications">Notification permission is required to post reminders and briefing alerts.</string>
@@ -399,8 +402,11 @@
     <string name="watcher_section_title">Notification Watchers</string>
     <string name="watcher_add_button">Add Watcher</string>
     <string name="watcher_save_button">Save Watcher</string>
+    <string name="watcher_keywords_label">Keywords</string>
     <string name="watcher_keywords_placeholder">Keywords (e.g. invoice, package)</string>
+    <string name="watcher_sender_label">Sender</string>
     <string name="watcher_sender_placeholder">Sender (optional)</string>
+    <string name="watcher_app_label">App</string>
     <string name="watcher_app_placeholder">App (e.g. gmail, sms)</string>
     <string name="watcher_empty_hint">No active watchers. Ask Nava to alert you when an important email or message arrives.</string>
     <string name="audit_tool_watcher_created">Watcher created</string>
