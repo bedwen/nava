@@ -14,6 +14,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +31,7 @@ fun NavaTogglePill(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    accessibleLabel: String? = null,
     shape: Shape = RoundedCornerShape(999.dp),
     checkedContainerColor: Color = NavaThemeExtras.colors.verifiedForest.copy(alpha = 0.14f),
     uncheckedContainerColor: Color = NavaThemeExtras.colors.bgLinen,
@@ -48,6 +52,13 @@ fun NavaTogglePill(
         ),
         modifier = modifier
             .clip(shape)
+            .then(
+                if (accessibleLabel != null) {
+                    Modifier.semantics { contentDescription = accessibleLabel }
+                } else {
+                    Modifier
+                }
+            )
             .toggleable(
                 value = checked,
                 role = Role.Checkbox,
@@ -60,7 +71,15 @@ fun NavaTogglePill(
             fontWeight = fontWeight,
             color = if (checked) checkedContentColor else uncheckedContentColor,
             maxLines = 1,
-            modifier = Modifier.padding(contentPadding)
+            modifier = Modifier
+                .padding(contentPadding)
+                .then(
+                    if (accessibleLabel != null) {
+                        Modifier.clearAndSetSemantics {}
+                    } else {
+                        Modifier
+                    }
+                )
         )
     }
 }

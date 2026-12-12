@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -273,6 +274,55 @@ class NavaAccessibleControlsSemanticsTest {
                     ToggleableState.On
                 )
             )
+    }
+
+    @Test
+    fun togglePillWithAccessibleLabel_exposesStableContentDescriptionWhenCheckedAndUnchecked() {
+        composeTestRule.setContent {
+            NavaTheme {
+                var showOnlyPermitted by remember { mutableStateOf(false) }
+                NavaTogglePill(
+                    label = if (showOnlyPermitted) "Permitted" else "All",
+                    accessibleLabel = "Permitted",
+                    checked = showOnlyPermitted,
+                    onCheckedChange = { showOnlyPermitted = it }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithContentDescription("Permitted")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentDescription,
+                    listOf("Permitted")
+                )
+            )
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ToggleableState,
+                    ToggleableState.Off
+                )
+            )
+        composeTestRule.onAllNodesWithText("All").assertCountEquals(0)
+
+        composeTestRule.onNodeWithContentDescription("Permitted").performClick()
+
+        composeTestRule.onNodeWithContentDescription("Permitted")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentDescription,
+                    listOf("Permitted")
+                )
+            )
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ToggleableState,
+                    ToggleableState.On
+                )
+            )
+        composeTestRule.onAllNodesWithText("Permitted").assertCountEquals(0)
     }
 
     @Test

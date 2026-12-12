@@ -222,7 +222,6 @@ fun NavaHubScreen(
             itemShape = RoundedCornerShape(9.dp),
             itemPadding = PaddingValues(vertical = 8.dp),
             selectedContainerColor = colors.surfaceCard,
-            selectedContentColor = colors.trustNavy,
             unselectedContentColor = colors.inkSecondary,
             textStyle = MaterialTheme.typography.labelLarge
         )

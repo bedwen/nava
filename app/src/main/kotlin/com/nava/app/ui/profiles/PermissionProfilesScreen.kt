@@ -304,7 +304,6 @@ fun PermissionProfilesScreen(
             itemShape = RoundedCornerShape(9.dp),
             itemPadding = PaddingValues(vertical = 9.dp),
             selectedContainerColor = colors.surfaceCard,
-            selectedContentColor = colors.trustNavy,
             unselectedContentColor = colors.inkSecondary,
             textStyle = MaterialTheme.typography.labelLarge
         )
@@ -570,6 +569,7 @@ fun PermissionProfilesScreen(
                     } else {
                         stringResource(R.string.profile_filter_all)
                     },
+                    accessibleLabel = stringResource(R.string.profile_filter_permitted),
                     checked = state.showOnlyPermittedApps,
                     onCheckedChange = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
