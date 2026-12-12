@@ -1,10 +1,13 @@
 package com.nava.core.security.storage
 
 import com.nava.core.security.crypto.AesGcmCryptoEngine
+import com.nava.core.security.crypto.AndroidKeystoreKeyProvider
 import com.nava.core.security.crypto.CryptoKeyProvider
 import com.nava.core.security.crypto.HmacSha256Engine
+import com.nava.core.security.crypto.KeyAliases
 import com.nava.core.security.crypto.KeyUnavailability
 import com.nava.core.security.crypto.SecureMemory
+import javax.crypto.SecretKey
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -31,7 +34,14 @@ class EncryptedSqliteStore(
      */
     fun computeBlindIndex(vararg segments: String): String {
         val key = keyProvider.getOrCreateBlindIndexKey()
-        return hmacEngine.computeBlindIndex(key, *segments)
+        return try {
+            hmacEngine.computeBlindIndex(key, *segments)
+        } catch (e: Throwable) {
+            if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                invalidateKeyHandleIfSupported(KeyAliases.BLIND_INDEX_KEY)
+            }
+            throw e
+        }
     }
 
     /**
@@ -44,7 +54,15 @@ class EncryptedSqliteStore(
             writeStringList(segments.toList())
         }
         return SecureMemory.withZeroizedBytes(encoded) { payload ->
-            hmacEngine.computeHmacHex(keyProvider.getOrCreateBlindIndexKey(), payload)
+            val key = keyProvider.getOrCreateBlindIndexKey()
+            try {
+                hmacEngine.computeHmacHex(key, payload)
+            } catch (e: Throwable) {
+                if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                    invalidateKeyHandleIfSupported(KeyAliases.BLIND_INDEX_KEY)
+                }
+                throw e
+            }
         }
     }
 
@@ -61,7 +79,14 @@ class EncryptedSqliteStore(
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         val aad = aesGcmEngine.buildRowAad(validTable, rowId, columnName)
         val masterKey = keyProvider.getOrCreateDbMasterKey()
-        return aesGcmEngine.encrypt(masterKey, plaintext, aad)
+        return try {
+            aesGcmEngine.encrypt(masterKey, plaintext, aad)
+        } catch (e: Throwable) {
+            if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                invalidateKeyHandleIfSupported(KeyAliases.DB_MASTER_KEY)
+            }
+            throw e
+        }
     }
 
     /**
@@ -78,9 +103,8 @@ class EncryptedSqliteStore(
         blob: ByteArray
     ): ByteArray {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
-        val aad = aesGcmEngine.buildRowAad(validTable, rowId, columnName)
         val masterKey = keyProvider.getOrCreateDbMasterKey()
-        return aesGcmEngine.decrypt(masterKey, blob, aad)
+        return decryptColumnWithKey(validTable, rowId, columnName, blob, masterKey)
     }
 
     /**
@@ -205,11 +229,14 @@ class EncryptedSqliteStore(
         withContext(dispatcher) {
             val validTable = EncryptedTableSchema.validateTableName(tableName)
             storeMutex.withLock {
-                val result = ArrayList<DecryptedRow>()
+                val rawRows = storage.listRows(validTable)
+                if (rawRows.isEmpty()) return@withLock emptyList()
+                val masterKey = keyProvider.getOrCreateDbMasterKey()
+                val result = ArrayList<DecryptedRow>(rawRows.size)
                 try {
-                    for (raw in storage.listRows(validTable)) {
+                    for (raw in rawRows) {
                         try {
-                            result.add(decryptRow(validTable, raw))
+                            result.add(decryptRowWithKey(validTable, raw, masterKey))
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             throw ce
                         } catch (e: Exception) {
@@ -318,10 +345,12 @@ class EncryptedSqliteStore(
         validTable: String,
         rawRows: List<RawEncryptedRow>
     ): List<DecryptedRow> {
+        if (rawRows.isEmpty()) return emptyList()
+        val masterKey = keyProvider.getOrCreateDbMasterKey()
         val result = ArrayList<DecryptedRow>(rawRows.size)
         try {
             for (raw in rawRows) {
-                result.add(decryptRow(validTable, raw))
+                result.add(decryptRowWithKey(validTable, raw, masterKey))
             }
             return result
         } catch (e: Throwable) {
@@ -333,11 +362,21 @@ class EncryptedSqliteStore(
     }
 
     private fun decryptRow(validTable: String, raw: RawEncryptedRow): DecryptedRow {
-        val plaintext = decryptColumn(
-            tableName = validTable,
+        val masterKey = keyProvider.getOrCreateDbMasterKey()
+        return decryptRowWithKey(validTable, raw, masterKey)
+    }
+
+    private fun decryptRowWithKey(
+        validTable: String,
+        raw: RawEncryptedRow,
+        masterKey: SecretKey
+    ): DecryptedRow {
+        val plaintext = decryptColumnWithKey(
+            validTable = validTable,
             rowId = raw.rowId,
             columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB,
-            blob = raw.payloadBlob
+            blob = raw.payloadBlob,
+            masterKey = masterKey
         )
         return DecryptedRow(
             rowId = raw.rowId,
@@ -347,5 +386,27 @@ class EncryptedSqliteStore(
             updatedEpochSec = raw.updatedEpochSec,
             plaintext = plaintext
         )
+    }
+
+    private fun decryptColumnWithKey(
+        validTable: String,
+        rowId: Long,
+        columnName: String,
+        blob: ByteArray,
+        masterKey: SecretKey
+    ): ByteArray {
+        val aad = aesGcmEngine.buildRowAad(validTable, rowId, columnName)
+        return try {
+            aesGcmEngine.decrypt(masterKey, blob, aad)
+        } catch (e: Throwable) {
+            if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                invalidateKeyHandleIfSupported(KeyAliases.DB_MASTER_KEY)
+            }
+            throw e
+        }
+    }
+
+    private fun invalidateKeyHandleIfSupported(alias: String) {
+        (keyProvider as? AndroidKeystoreKeyProvider)?.invalidateCachedKey(alias)
     }
 }
