@@ -15,10 +15,10 @@ import java.util.Locale
  * 6. Optional [LocaleNormalizerStrategy] dispatch via [LocaleNormalizerRegistry].
  * 7. Word segmentation via `java.text.BreakIterator` (supporting space-less scripts).
  */
-class GenericTextNormalizer(
+open class GenericTextNormalizer(
     private val registry: LocaleNormalizerRegistry = LocaleNormalizerRegistry()
 ) {
-    fun normalize(rawText: String, languageTag: String): NormalizedText {
+    open fun normalize(rawText: String, languageTag: String): NormalizedText {
         val effectiveTag = resolveEffectiveTag(languageTag)
         val locale = Locale.forLanguageTag(effectiveTag)
 
@@ -46,6 +46,24 @@ class GenericTextNormalizer(
             matchKey = finalMatchKey,
             tokens = tokens
         )
+    }
+
+    /**
+     * Returns a stable normalization profile key for [languageTag].
+     * Locales that have a registered [LocaleNormalizerStrategy] or non-default Unicode case
+     * folding receive a distinct locale-specific key; all other locales share [DEFAULT_PROFILE_KEY].
+     */
+    fun normalizationProfileKey(languageTag: String): String {
+        val effectiveTag = resolveEffectiveTag(languageTag)
+        val locale = Locale.forLanguageTag(effectiveTag)
+        if (registry.findForLanguage(effectiveTag) != null || hasNonDefaultCaseFolding(locale)) {
+            return "$LOCALE_PROFILE_PREFIX${effectiveTag.lowercase(Locale.US)}"
+        }
+        return DEFAULT_PROFILE_KEY
+    }
+
+    private fun hasNonDefaultCaseFolding(locale: Locale): Boolean {
+        return CASE_FOLDING_PROBE.lowercase(locale) != DEFAULT_CASE_FOLDED_PROBE
     }
 
     private fun resolveEffectiveTag(languageTag: String): String {
@@ -176,6 +194,10 @@ class GenericTextNormalizer(
 
     companion object {
         private const val FALLBACK_LANGUAGE_TAG = "en"
+        private const val DEFAULT_PROFILE_KEY = "default"
+        private const val LOCALE_PROFILE_PREFIX = "locale:"
+        private const val CASE_FOLDING_PROBE = "I\u0130\u00CC"
+        private val DEFAULT_CASE_FOLDED_PROBE = CASE_FOLDING_PROBE.lowercase(Locale.ROOT)
         private val WHITESPACE_REGEX = Regex("\\s+")
         private val STRIPPABLE_SCRIPTS = setOf(
             Character.UnicodeScript.LATIN,

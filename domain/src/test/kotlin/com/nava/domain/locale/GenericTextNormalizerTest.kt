@@ -2,6 +2,7 @@ package com.nava.domain.locale
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,5 +83,45 @@ class GenericTextNormalizerTest {
         assertEquals("alarm kur i\u015Fik \u0131s\u0131k", normalized.folded)
         assertEquals("alarm kur isik isik", normalized.matchKey)
         assertTrue(registry.registeredLanguageTags().contains("tr"))
+    }
+
+    @Test
+    fun `normalizationProfileKey shares default key and isolates custom strategies and non-default case folding`() {
+        val registry = LocaleNormalizerRegistry()
+        val normalizer = GenericTextNormalizer(registry)
+
+        // Default locales with no custom strategy and default Unicode case folding share one key.
+        val enKey = normalizer.normalizationProfileKey("en")
+        assertEquals(enKey, normalizer.normalizationProfileKey("en-US"))
+        assertEquals(enKey, normalizer.normalizationProfileKey("de"))
+        assertEquals(enKey, normalizer.normalizationProfileKey("it"))
+        assertEquals(enKey, normalizer.normalizationProfileKey("fr"))
+        assertEquals(enKey, normalizer.normalizationProfileKey(""))
+        assertEquals(enKey, normalizer.normalizationProfileKey("und"))
+
+        // Turkish, Azerbaijani, and Lithuanian have non-default case folding even with an empty registry.
+        val trKey = normalizer.normalizationProfileKey("tr")
+        val trTrKey = normalizer.normalizationProfileKey("tr-TR")
+        val azKey = normalizer.normalizationProfileKey("az")
+        val ltKey = normalizer.normalizationProfileKey("lt")
+        assertNotEquals(enKey, trKey)
+        assertNotEquals(enKey, trTrKey)
+        assertNotEquals(enKey, azKey)
+        assertNotEquals(enKey, ltKey)
+        assertNotEquals(trKey, azKey)
+
+        // Registering a custom strategy at runtime immediately yields a distinct profile key.
+        registry.register(
+            object : LocaleNormalizerStrategy {
+                override val languageTags: Set<String> = setOf("fr", "es")
+                override fun normalizeMatchKey(text: String, languageTag: String): String = text
+            }
+        )
+        val frKey = normalizer.normalizationProfileKey("fr")
+        val esKey = normalizer.normalizationProfileKey("es")
+        assertNotEquals(enKey, frKey)
+        assertNotEquals(enKey, esKey)
+        assertNotEquals(frKey, esKey)
+        assertEquals(enKey, normalizer.normalizationProfileKey("de"))
     }
 }

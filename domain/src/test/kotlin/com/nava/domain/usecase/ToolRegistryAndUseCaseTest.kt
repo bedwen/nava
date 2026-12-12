@@ -189,7 +189,10 @@ class ToolRegistryAndUseCaseTest {
         )
 
         assertTrue(result is ResolutionResult.ResolvedPlan)
-        assertEquals(ResolutionTier.TIER_1_RULE, (result as ResolutionResult.ResolvedPlan).tier)
+        val resolvedPlan = result as ResolutionResult.ResolvedPlan
+        assertEquals(ResolutionTier.TIER_1_RULE, resolvedPlan.tier)
+        assertEquals("en-US", resolvedPlan.detectedLanguage?.bcp47Tag)
+        assertEquals("model set alarm for 07:30", resolvedPlan.normalizedText?.matchKey)
         assertFalse(tier3Invoked)
 
         try {
