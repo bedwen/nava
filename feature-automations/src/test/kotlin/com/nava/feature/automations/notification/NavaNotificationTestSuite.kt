@@ -249,6 +249,55 @@ class NavaNotificationTestSuite {
         }
     }
 
+    @Test
+    fun ingestionFilterDropsExcessiveNestedControlTokensWithoutThrowing() = runBlocking {
+        fakeEvaluator.setCapability("com.example.chat", ConfirmationLevel.AUTO)
+        val filter = NotificationIngestionFilter(fakeEvaluator, inbox)
+        val nestedMarker = "<|tu".repeat(257) + "rn>".repeat(257)
+
+        val badBody = filter.onPosted(
+            notificationKey = "0|com.example.chat|1|null|10001",
+            packageName = "com.example.chat",
+            postedAtEpochMs = 1000L,
+            channelId = "messages",
+            lazyContentExtractor = { "Alice" to nestedMarker }
+        )
+        assertFalse(badBody)
+
+        val badTitle = filter.onPosted(
+            notificationKey = "0|com.example.chat|2|null|10002",
+            packageName = "com.example.chat",
+            postedAtEpochMs = 2000L,
+            channelId = "messages",
+            lazyContentExtractor = { nestedMarker to "Normal body" }
+        )
+        assertFalse(badTitle)
+
+        val badSender = filter.onPostedWithSender(
+            notificationKey = "0|com.example.chat|3|null|10003",
+            packageName = "com.example.chat",
+            postedAtEpochMs = 3000L,
+            channelId = "messages",
+            isLiveEvent = true,
+            lazySenderExtractor = { nestedMarker },
+            lazyContentExtractor = { "Normal title" to "Normal body" }
+        )
+        assertFalse(badSender)
+        assertEquals(0, inbox.size())
+
+        // Legitimate notification still ingests cleanly after malformed drops.
+        val valid = filter.onPosted(
+            notificationKey = "0|com.example.chat|4|null|10004",
+            packageName = "com.example.chat",
+            postedAtEpochMs = 4000L,
+            channelId = "messages",
+            lazyContentExtractor = { "Alice" to "See you at 5pm" }
+        )
+        assertTrue(valid)
+        assertEquals(1, inbox.size())
+        assertEquals("See you at 5pm", inbox.listRecent().single().body.value)
+    }
+
     // ==========================================
     // 3. NotificationServiceBinding
     // ==========================================

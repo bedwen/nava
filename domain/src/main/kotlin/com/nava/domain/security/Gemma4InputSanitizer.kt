@@ -104,6 +104,18 @@ object Gemma4InputSanitizer {
     }
 
     /**
+     * Fail-closed variant of [sanitize] that catches [SecurityException] and returns `null`
+     * when [rawInput] exceeds [MAX_SANITIZATION_PASSES].
+     */
+    fun sanitizeOrNull(rawInput: String): String? {
+        return try {
+            sanitize(rawInput)
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    /**
      * Sanitizes untrusted external content and wraps it in [Tainted] tagged with
      * [DataProvenance.UNTRUSTED_EXTERNAL].
      */
@@ -114,6 +126,23 @@ object Gemma4InputSanitizer {
     ): Tainted<String> {
         return Tainted.fromUntrustedExternal(
             value = sanitize(rawExternalInput),
+            slotKind = slotKind,
+            sourceLabel = sourceLabel
+        )
+    }
+
+    /**
+     * Fail-closed variant of [sanitizeExternal] that catches [SecurityException] and returns
+     * `null` when [rawExternalInput] exceeds [MAX_SANITIZATION_PASSES].
+     */
+    fun sanitizeExternalOrNull(
+        rawExternalInput: String,
+        slotKind: SensitiveSlotKind? = null,
+        sourceLabel: String? = null
+    ): Tainted<String>? {
+        val sanitized = sanitizeOrNull(rawExternalInput) ?: return null
+        return Tainted.fromUntrustedExternal(
+            value = sanitized,
             slotKind = slotKind,
             sourceLabel = sourceLabel
         )

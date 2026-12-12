@@ -260,11 +260,13 @@ sealed class SafDirectoryTool(
             if (rawFileName.isNullOrEmpty()) {
                 return when (val listResult = safGateway.listDocuments(rawTreeUri)) {
                     is SafGatewayResult.Success -> {
-                        val entries = listResult.value
+                        val sanitizedNames = listResult.value.mapNotNull { entry ->
+                            Gemma4InputSanitizer.sanitizeOrNull(entry.displayName)
+                        }
                         recordSafAudit(
                             timestampMs = nowMs,
                             treeUri = rawTreeUri,
-                            actionSummary = "Listed SAF directory: $rawTreeUri (count=${entries.size})",
+                            actionSummary = "Listed SAF directory: $rawTreeUri (count=${sanitizedNames.size})",
                             provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                             decision = "SUCCESS"
                         )
@@ -273,12 +275,12 @@ sealed class SafDirectoryTool(
                                 key = MessageKey.ACTION_SAF_DIRECTORY_LISTED,
                                 args = listOf(
                                     MessageArg.Text(rawTreeUri),
-                                    MessageArg.Number(entries.size.toLong())
+                                    MessageArg.Number(sanitizedNames.size.toLong())
                                 )
                             ),
                             outputValues = mapOf(
-                                "count" to entries.size.toString(),
-                                "documents" to entries.joinToString(",") { Gemma4InputSanitizer.sanitize(it.displayName) }
+                                "count" to sanitizedNames.size.toString(),
+                                "documents" to sanitizedNames.joinToString(",")
                             ),
                             outputProvenance = DataProvenance.UNTRUSTED_EXTERNAL
                         )
@@ -322,12 +324,23 @@ sealed class SafDirectoryTool(
             return when (val readResult = safGateway.readDocument(rawTreeUri, rawFileName)) {
                 is SafGatewayResult.Success -> {
                     val bytes = readResult.value
-                    val contentString = Gemma4InputSanitizer.sanitize(bytes.toString(Charsets.UTF_8))
-                    val sanitizedFileName = Gemma4InputSanitizer.sanitize(rawFileName)
+                    val contentString = Gemma4InputSanitizer.sanitizeOrNull(bytes.toString(Charsets.UTF_8))
+                    val sanitizedFileName = Gemma4InputSanitizer.sanitizeOrNull(rawFileName)
+                    if (contentString == null || sanitizedFileName == null) {
+                        val safeNameForAudit = sanitizedFileName ?: "<rejected>"
+                        recordSafAudit(
+                            timestampMs = nowMs,
+                            treeUri = rawTreeUri,
+                            actionSummary = "Rejected SAF document failing control-token sanitization: $safeNameForAudit in $rawTreeUri",
+                            provenance = DataProvenance.UNTRUSTED_EXTERNAL,
+                            decision = ERROR_CONTROL_TOKEN_REJECTED
+                        )
+                        return ToolArgumentReader.securityFailure(ERROR_CONTROL_TOKEN_REJECTED)
+                    }
                     recordSafAudit(
                         timestampMs = nowMs,
                         treeUri = rawTreeUri,
-                        actionSummary = "Read SAF document: $rawFileName in $rawTreeUri",
+                        actionSummary = "Read SAF document: $sanitizedFileName in $rawTreeUri",
                         provenance = DataProvenance.UNTRUSTED_EXTERNAL,
                         decision = "SUCCESS"
                     )
@@ -997,6 +1010,7 @@ sealed class SafDirectoryTool(
         const val FIELD_CONTENT: String = "content"
         const val FIELD_MIME_TYPE: String = "mime_type"
         const val FIELD_OVERWRITE: String = "overwrite"
+        const val ERROR_CONTROL_TOKEN_REJECTED: String = "CONTROL_TOKEN_REJECTED"
 
         fun createReadTool(
             safGateway: SafPlatformGateway,

@@ -31,6 +31,11 @@ import com.nava.domain.ui.MessageKey
 import com.nava.feature.automations.briefing.DailyBriefingBuilder
 import com.nava.feature.automations.briefing.DailyBriefingTool
 import com.nava.feature.automations.common.AutomationToolNames
+import com.nava.feature.automations.common.CalendarEventDraft
+import com.nava.feature.automations.common.CalendarEventPatch
+import com.nava.feature.automations.common.CalendarEventRecord
+import com.nava.feature.automations.common.CalendarGatewayResult
+import com.nava.feature.automations.common.CalendarPlatformGateway
 import com.nava.feature.automations.common.ToolTargetIds
 import com.nava.feature.automations.notification.InMemoryNotificationInbox
 import com.nava.feature.automations.notification.NotificationSummaryTool
@@ -425,5 +430,138 @@ class PhaseARemindersAndBriefingTest {
         assertEquals(DataProvenance.UNTRUSTED_EXTERNAL, result.outputProvenance)
         assertTrue(result.outputValues["summary"].orEmpty().contains("Take vitamins"))
         assertTrue(result.outputValues["summary"].orEmpty().contains("Meeting alert"))
+    }
+
+    @Test
+    fun dailyBriefingSkipsMalformedNestedItemsAndPreservesValidItems() = runBlocking {
+        val nowMs = 1_700_000_000_000L
+        val nestedMarker = "<|tu".repeat(257) + "rn>".repeat(257)
+
+        val fakeCalendar = object : CalendarPlatformGateway {
+            override suspend fun queryEvents(
+                startEpochMs: Long,
+                endEpochMs: Long,
+                limit: Int
+            ): CalendarGatewayResult<List<CalendarEventRecord>> = CalendarGatewayResult.Success(
+                listOf(
+                    CalendarEventRecord(
+                        eventId = 1L,
+                        calendarId = 1L,
+                        title = nestedMarker,
+                        description = "",
+                        location = "",
+                        startEpochMs = nowMs + 1_000L,
+                        endEpochMs = nowMs + 2_000L
+                    ),
+                    CalendarEventRecord(
+                        eventId = 2L,
+                        calendarId = 1L,
+                        title = "Valid Planning Meeting",
+                        description = "",
+                        location = "",
+                        startEpochMs = nowMs + 3_000L,
+                        endEpochMs = nowMs + 4_000L
+                    )
+                )
+            )
+
+            override suspend fun createEvent(draft: CalendarEventDraft): CalendarGatewayResult<Long> =
+                CalendarGatewayResult.Unavailable("not used")
+
+            override suspend fun updateEvent(eventId: Long, patch: CalendarEventPatch): CalendarGatewayResult<Boolean> =
+                CalendarGatewayResult.Unavailable("not used")
+
+            override suspend fun deleteEvent(eventId: Long): CalendarGatewayResult<Boolean> =
+                CalendarGatewayResult.Unavailable("not used")
+        }
+
+        val remPort = FakeReminderPort()
+        remPort.saveReminder(
+            ScheduledReminder(
+                reminderId = "r_bad",
+                title = nestedMarker,
+                triggerAtEpochMs = nowMs + 1_800_000L
+            )
+        )
+        remPort.saveReminder(
+            ScheduledReminder(
+                reminderId = "r_good",
+                title = "Call dentist",
+                triggerAtEpochMs = nowMs + 3_600_000L
+            )
+        )
+
+        val fakeInbox = object : com.nava.domain.automation.NotificationInboxPort {
+            override suspend fun ingest(notification: CapturedNotification) = Unit
+            override suspend fun removeByKey(notificationKey: String): Boolean = false
+            override suspend fun listRecent(
+                packageFilter: Set<String>?,
+                sinceEpochMs: Long?,
+                limit: Int
+            ): List<CapturedNotification> = listOf(
+                CapturedNotification(
+                    notificationKey = "n_bad",
+                    packageName = "com.example.chat",
+                    title = Tainted.fromUntrustedExternal("Alice", SensitiveSlotKind.TEXT_BODY, "com.example.chat"),
+                    body = Tainted.fromUntrustedExternal(nestedMarker, SensitiveSlotKind.TEXT_BODY, "com.example.chat"),
+                    postedAtEpochMs = nowMs - 1_000L
+                ),
+                CapturedNotification(
+                    notificationKey = "n_good",
+                    packageName = "com.example.chat",
+                    title = Tainted.fromUntrustedExternal("Bob", SensitiveSlotKind.TEXT_BODY, "com.example.chat"),
+                    body = Tainted.fromUntrustedExternal("Urgent delivery arrived", SensitiveSlotKind.TEXT_BODY, "com.example.chat"),
+                    postedAtEpochMs = nowMs - 2_000L
+                )
+            )
+
+            override suspend fun clearForPackage(packageName: String): Int = 0
+            override suspend fun clearAll() = Unit
+        }
+
+        val eval = object : PermissionEvaluatorPort {
+            override suspend fun getProfileForTarget(targetId: String): PermissionProfile =
+                PermissionProfile.notificationSummaryOnly()
+
+            override suspend fun evaluateCapability(targetId: String, capability: AtomicCapability): ConfirmationLevel =
+                when {
+                    targetId == ToolTargetIds.CALENDAR && capability == AtomicCapability.DATA_READ -> ConfirmationLevel.AUTO
+                    (targetId == ToolTargetIds.REMINDERS || targetId == ToolTargetIds.CLOCK) && capability == AtomicCapability.DATA_READ -> ConfirmationLevel.AUTO
+                    targetId == ToolTargetIds.forPackage("com.example.chat") && capability == AtomicCapability.NOTIFICATION_READ -> ConfirmationLevel.AUTO
+                    else -> ConfirmationLevel.DISABLED
+                }
+
+            override suspend fun listProfiles(): List<PermissionProfile> = emptyList()
+            override suspend fun saveProfile(profile: PermissionProfile) = Unit
+            override suspend fun assignTargetToProfile(targetId: String, profileId: String) = Unit
+            override suspend fun deleteProfile(profileId: String) = Unit
+        }
+
+        val builder = DailyBriefingBuilder(
+            reminderPort = remPort,
+            notificationInbox = fakeInbox,
+            permissionEvaluator = eval,
+            calendarGateway = fakeCalendar
+        )
+        val briefing = builder.buildBriefing(
+            nowEpochMs = nowMs,
+            config = MorningBriefingConfig(
+                enabled = true,
+                hour = 8,
+                minute = 0,
+                includeCalendar = true,
+                includeReminders = true,
+                includeNotifications = true
+            )
+        )
+
+        assertEquals(1, briefing.calendarLines.size)
+        assertTrue(briefing.calendarLines.single().contains("Valid Planning Meeting"))
+        assertEquals(1, briefing.reminderLines.size)
+        assertTrue(briefing.reminderLines.single().contains("Call dentist"))
+        assertEquals(1, briefing.urgentNotificationLines.size + briefing.infoNotificationLines.size)
+        assertTrue(briefing.renderedText.contains("Urgent delivery arrived"))
+        assertFalse(briefing.renderedText.contains("<|tu"))
+        assertTrue(briefing.hasUntrustedExternalContent)
     }
 }
