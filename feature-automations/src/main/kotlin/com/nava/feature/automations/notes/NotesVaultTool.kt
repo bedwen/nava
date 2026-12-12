@@ -169,7 +169,7 @@ sealed class NotesVaultTool(
         metadata = ToolMetadata(
             name = AutomationToolNames.NOTES_CREATE,
             displayNameKey = "action_note_saved",
-            description = "Creates or updates a standard encrypted note",
+            description = "Creates a new standard encrypted note (create-only; refuses to overwrite existing notes)",
             category = ToolCategory.NOTES_FILES,
             requiredCapability = AtomicCapability.CREATE_DRAFT,
             schemaVersion = 1,
@@ -235,8 +235,50 @@ sealed class NotesVaultTool(
                 ?: return ToolArgumentReader.invalidArgumentsFailure(FIELD_BODY)
 
             val title = ToolArgumentReader.getString(arguments, FIELD_TITLE)?.value.orEmpty()
-            val noteId = ToolArgumentReader.getString(arguments, FIELD_NOTE_ID)?.value
-                ?: "note_${nowMs}_${(1000..9999).random()}"
+            val explicitNoteId = ToolArgumentReader.getString(arguments, FIELD_NOTE_ID)?.value
+            val noteId: String = if (explicitNoteId != null) {
+                if (noteStorage.findNote(explicitNoteId) != null) {
+                    recordAudit(
+                        timestampMs = nowMs,
+                        actionSummary = "Refused to overwrite existing standard note: $explicitNoteId",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_ALREADY_EXISTS
+                    )
+                    return ToolResult.Failure(
+                        message = UserMessage(
+                            key = MessageKey.ERROR_PLATFORM_UNAVAILABLE,
+                            args = listOf(MessageArg.Text("Note '$explicitNoteId' already exists; notes_create is create-only"))
+                        ),
+                        errorCode = ToolArgumentReader.ERROR_ALREADY_EXISTS,
+                        isSecurityViolation = false
+                    )
+                }
+                explicitNoteId
+            } else {
+                var candidate = "note_${nowMs}_${(1000..9999).random()}"
+                var attempts = 0
+                while (noteStorage.findNote(candidate) != null && attempts < 5) {
+                    candidate = "note_${nowMs}_${(1000..9999).random()}"
+                    attempts++
+                }
+                if (noteStorage.findNote(candidate) != null) {
+                    recordAudit(
+                        timestampMs = nowMs,
+                        actionSummary = "Failed to allocate unused standard note ID",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_ALREADY_EXISTS
+                    )
+                    return ToolResult.Failure(
+                        message = UserMessage(
+                            key = MessageKey.ERROR_PLATFORM_UNAVAILABLE,
+                            args = listOf(MessageArg.Text("Note '$candidate' already exists; notes_create is create-only"))
+                        ),
+                        errorCode = ToolArgumentReader.ERROR_ALREADY_EXISTS,
+                        isSecurityViolation = false
+                    )
+                }
+                candidate
+            }
 
             val storedNote = StoredNote(
                 noteId = noteId,
@@ -520,7 +562,7 @@ sealed class NotesVaultTool(
         metadata = ToolMetadata(
             name = AutomationToolNames.VAULT_WRITE,
             displayNameKey = "action_vault_note_saved",
-            description = "Writes an encrypted note into Nava Secure Vault",
+            description = "Creates a new encrypted note inside Nava Secure Vault (create-only; refuses to overwrite existing vault notes)",
             category = ToolCategory.NOTES_FILES,
             requiredCapability = AtomicCapability.CREATE_DRAFT,
             schemaVersion = 1,
@@ -582,8 +624,87 @@ sealed class NotesVaultTool(
                 ?: ToolArgumentReader.getRawString(arguments, "text")
                 ?: return ToolArgumentReader.invalidArgumentsFailure(FIELD_CONTENT)
 
-            val noteId = ToolArgumentReader.getString(arguments, FIELD_NOTE_ID)?.value
-                ?: "vault_note_${nowMs}_${(1000..9999).random()}"
+            val explicitNoteId = ToolArgumentReader.getString(arguments, FIELD_NOTE_ID)?.value
+            val existingIds: Set<String> = try {
+                vaultPort.listNoteIds().toSet()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                if (!vaultPort.isUnlocked()) {
+                    recordAudit(
+                        timestampMs = nowMs,
+                        actionSummary = "Vault locked: biometric authentication required",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = "BIOMETRIC_REQUIRED"
+                    )
+                    return ToolResult.ConfirmationRequired(
+                        message = UserMessage(MessageKey.ERROR_VAULT_LOCKED),
+                        pendingToolName = metadata.name,
+                        targetId = ToolTargetIds.VAULT,
+                        canonicalArguments = ToolArgumentReader.toCanonicalDisplayMap(arguments),
+                        requiresBiometric = true
+                    )
+                }
+                recordAudit(
+                    timestampMs = nowMs,
+                    actionSummary = "Security violation on vault write pre-check: ${e.message}",
+                    provenance = ToolArgumentReader.worstProvenance(arguments),
+                    decision = "SECURITY_VIOLATION"
+                )
+                return ToolArgumentReader.securityFailure("VAULT_SECURITY_VIOLATION")
+            } catch (e: GeneralSecurityException) {
+                recordAudit(
+                    timestampMs = nowMs,
+                    actionSummary = "Cryptographic failure on vault write pre-check: ${e.message}",
+                    provenance = ToolArgumentReader.worstProvenance(arguments),
+                    decision = "SECURITY_VIOLATION"
+                )
+                return ToolArgumentReader.securityFailure("VAULT_CRYPTO_FAILURE")
+            }
+
+            val noteId: String = if (explicitNoteId != null) {
+                if (explicitNoteId in existingIds) {
+                    recordAudit(
+                        timestampMs = nowMs,
+                        actionSummary = "Refused to overwrite existing vault note: $explicitNoteId",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_ALREADY_EXISTS
+                    )
+                    return ToolResult.Failure(
+                        message = UserMessage(
+                            key = MessageKey.ERROR_PLATFORM_UNAVAILABLE,
+                            args = listOf(MessageArg.Text("Vault note '$explicitNoteId' already exists; vault_write is create-only"))
+                        ),
+                        errorCode = ToolArgumentReader.ERROR_ALREADY_EXISTS,
+                        isSecurityViolation = false
+                    )
+                }
+                explicitNoteId
+            } else {
+                var candidate = "vault_note_${nowMs}_${(1000..9999).random()}"
+                var attempts = 0
+                while (candidate in existingIds && attempts < 5) {
+                    candidate = "vault_note_${nowMs}_${(1000..9999).random()}"
+                    attempts++
+                }
+                if (candidate in existingIds) {
+                    recordAudit(
+                        timestampMs = nowMs,
+                        actionSummary = "Failed to allocate unused vault note ID",
+                        provenance = ToolArgumentReader.worstProvenance(arguments),
+                        decision = ToolArgumentReader.ERROR_ALREADY_EXISTS
+                    )
+                    return ToolResult.Failure(
+                        message = UserMessage(
+                            key = MessageKey.ERROR_PLATFORM_UNAVAILABLE,
+                            args = listOf(MessageArg.Text("Vault note '$candidate' already exists; vault_write is create-only"))
+                        ),
+                        errorCode = ToolArgumentReader.ERROR_ALREADY_EXISTS,
+                        isSecurityViolation = false
+                    )
+                }
+                candidate
+            }
 
             val bytes = contentTainted.value.toByteArray(Charsets.UTF_8)
             try {
