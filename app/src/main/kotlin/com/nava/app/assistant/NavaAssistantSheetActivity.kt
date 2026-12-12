@@ -10,18 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +56,7 @@ import com.nava.app.security.BiometricPromptLabels
 import com.nava.app.security.NotificationResolutionResult
 import com.nava.app.ui.components.NavaCommandInput
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaModalSheetScaffold
 import com.nava.app.ui.confirmation.ActionConfirmationCard
 import com.nava.app.ui.hub.NavaHubViewModel
 import com.nava.app.ui.navigation.NavaViewModelFactory
@@ -240,38 +236,18 @@ private fun NavaAssistantModalSheetContent(
         negativeButtonText = stringResource(R.string.confirm_button_cancel)
     )
 
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
     val isListening = state.voiceState is VoiceInputState.Listening ||
         state.voiceState is VoiceInputState.PartialTranscript
     val canSend = state.queryInput.isNotBlank() && !state.isProcessing
+    val sheetTitle = stringResource(R.string.tile_assistant_label)
+    val dismissLabel = stringResource(R.string.action_cancel)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.50f))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = onDismissSheet
-            ),
-        contentAlignment = Alignment.BottomCenter
+    NavaModalSheetScaffold(
+        sheetTitle = sheetTitle,
+        dismissLabel = dismissLabel,
+        onDismiss = onDismissSheet
     ) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = colors.surfaceCard,
-            contentColor = colors.inkPrimary,
-            border = BorderStroke(1.dp, colors.borderStone),
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .clickable(
-                    interactionSource = sheetInteraction,
-                    indication = null,
-                    onClick = {}
-                )
-        ) {
-            Column(
+        Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -514,6 +490,5 @@ private fun NavaAssistantModalSheetContent(
                     }
                 }
             }
-        }
     }
 }

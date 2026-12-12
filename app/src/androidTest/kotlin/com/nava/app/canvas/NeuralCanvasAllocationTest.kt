@@ -11,11 +11,26 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -297,6 +312,72 @@ class NeuralCanvasAllocationTest {
         }
         composeTestRule.waitForIdle()
         assertEquals(listOf(NeuronNodeId.CLOCK, NeuronNodeId.VAULT), tappedNeurons)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun keyboardFocusAndEnterActivation_focusesRadialNodesWithoutWakingIdleLoop() {
+        val tappedNeurons = mutableListOf<NeuronNodeId>()
+        val frameMetrics = NeuralCanvasFrameMetrics()
+        val idleState = NeuralCanvasState(
+            coreState = CoreActivityState.IDLE,
+            activeNeurons = emptySet(),
+            activePulse = null
+        )
+        val visible = listOf(NeuronNodeId.CLOCK, NeuronNodeId.CALENDAR, NeuronNodeId.VAULT)
+
+        composeTestRule.setContent {
+            DualCoreNeuralCanvas(
+                state = idleState,
+                neuronLabels = defaultLabels,
+                onNeuronTapped = { nodeId -> tappedNeurons.add(nodeId) },
+                frameMetricsHook = frameMetrics,
+                visibleNodes = visible,
+                modifier = Modifier
+                    .size(400.dp)
+                    .testTag(CANVAS_TAG)
+            )
+        }
+
+        composeTestRule.waitForIdle()
+
+        val clockNode = composeTestRule.onNodeWithContentDescription("Clock")
+        val calendarNode = composeTestRule.onNodeWithContentDescription("Calendar")
+        val vaultNode = composeTestRule.onNodeWithContentDescription("Vault")
+
+        for (node in listOf(clockNode, calendarNode, vaultNode)) {
+            node.assertIsDisplayed()
+            node.assert(isFocusable())
+            node.assert(hasClickAction())
+            node.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        }
+
+        // Focus Clock and activate with Enter key.
+        clockNode.requestFocus()
+        composeTestRule.waitForIdle()
+        clockNode.assertIsFocused()
+        calendarNode.assertIsNotFocused()
+
+        clockNode.performKeyInput { pressKey(Key.Enter) }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf(NeuronNodeId.CLOCK), tappedNeurons)
+
+        // Move focus to Calendar and activate with Enter key.
+        calendarNode.requestFocus()
+        composeTestRule.waitForIdle()
+        calendarNode.assertIsFocused()
+        clockNode.assertIsNotFocused()
+
+        calendarNode.performKeyInput { pressKey(Key.Enter) }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf(NeuronNodeId.CLOCK, NeuronNodeId.CALENDAR), tappedNeurons)
+
+        // Focus ring state changes must not wake the 0-FPS idle animation loop.
+        assertEquals(
+            "Focusing idle radial nodes must not tick animation frames",
+            0L,
+            frameMetrics.animationFrameCount.get()
+        )
     }
 
     companion object {

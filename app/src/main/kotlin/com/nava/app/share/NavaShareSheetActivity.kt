@@ -6,17 +6,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +46,7 @@ import com.nava.app.di.AppContainer
 import com.nava.app.di.NavaApplication
 import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaModalSheetScaffold
 import com.nava.app.ui.theme.NavaTheme
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.app.ui.theme.NavaThemeMode
@@ -144,37 +140,17 @@ private fun NavaShareSheetContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = NavaThemeExtras.colors
-    val scrimInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
     val hasSharedText = uiState.sharedText != null
     val actionsEnabled = hasSharedText && !uiState.isBusy
+    val sheetTitle = stringResource(R.string.share_sheet_title)
+    val dismissLabel = stringResource(R.string.action_cancel)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.50f))
-            .clickable(
-                interactionSource = scrimInteraction,
-                indication = null,
-                onClick = onDismissSheet
-            ),
-        contentAlignment = Alignment.BottomCenter
+    NavaModalSheetScaffold(
+        sheetTitle = sheetTitle,
+        dismissLabel = dismissLabel,
+        onDismiss = onDismissSheet
     ) {
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = colors.surfaceCard,
-            contentColor = colors.inkPrimary,
-            border = BorderStroke(1.dp, colors.borderStone),
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .clickable(
-                    interactionSource = sheetInteraction,
-                    indication = null,
-                    onClick = {}
-                )
-        ) {
-            Column(
+        Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -414,7 +390,6 @@ private fun NavaShareSheetContent(
                     )
                 }
             }
-        }
     }
 }
 
