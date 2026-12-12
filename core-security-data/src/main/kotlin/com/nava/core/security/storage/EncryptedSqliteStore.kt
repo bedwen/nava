@@ -8,7 +8,10 @@ import com.nava.core.security.crypto.KeyAliases
 import com.nava.core.security.crypto.KeyUnavailability
 import com.nava.core.security.crypto.SecureMemory
 import java.security.MessageDigest
+import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.crypto.SecretKey
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -75,7 +78,8 @@ class EncryptedSqliteStore(
     private val hmacEngine: HmacSha256Engine = HmacSha256Engine(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
-    private val storeMutex = Mutex()
+    private val writeMutex = Mutex()
+    private val lifecycleLock = ReentrantReadWriteLock()
 
     /**
      * Computes a deterministic `HMAC-SHA256` blind index over `\u0000`-separated [segments]
@@ -169,27 +173,29 @@ class EncryptedSqliteStore(
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
         require(schemaVersion > 0) { "schemaVersion must be positive" }
-        storeMutex.withLock {
-            storage.withTransaction {
-                val rowId = storage.allocateRowId(validTable)
-                val encryptedBlob = encryptColumn(
-                    tableName = validTable,
-                    rowId = rowId,
-                    columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB,
-                    plaintext = plaintext
-                )
-                storage.insertRow(
-                    validTable,
-                    RawEncryptedRow(
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.withTransaction {
+                    val rowId = storage.allocateRowId(validTable)
+                    val encryptedBlob = encryptColumn(
+                        tableName = validTable,
                         rowId = rowId,
-                        lookupHmac = lookupHmac,
-                        schemaVersion = schemaVersion,
-                        createdEpochSec = epochSec,
-                        updatedEpochSec = epochSec,
-                        payloadBlob = encryptedBlob
+                        columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB,
+                        plaintext = plaintext
                     )
-                )
-                rowId
+                    storage.insertRow(
+                        validTable,
+                        RawEncryptedRow(
+                            rowId = rowId,
+                            lookupHmac = lookupHmac,
+                            schemaVersion = schemaVersion,
+                            createdEpochSec = epochSec,
+                            updatedEpochSec = epochSec,
+                            payloadBlob = encryptedBlob
+                        )
+                    )
+                    rowId
+                }
             }
         }
     }
@@ -227,39 +233,41 @@ class EncryptedSqliteStore(
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
         require(schemaVersion > 0) { "schemaVersion must be positive" }
-        storeMutex.withLock {
-            storage.withTransaction {
-                val existing = storage.findByLookupHmac(validTable, lookupHmac)
-                val rowId = existing?.rowId ?: storage.allocateRowId(validTable)
-                val createdEpochSec = existing?.createdEpochSec ?: epochSec
-                val encryptedBlob = encryptColumn(
-                    tableName = validTable,
-                    rowId = rowId,
-                    columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB,
-                    plaintext = plaintext
-                )
-                storage.upsertByLookupHmac(
-                    validTable,
-                    RawEncryptedRow(
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.withTransaction {
+                    val existing = storage.findByLookupHmac(validTable, lookupHmac)
+                    val rowId = existing?.rowId ?: storage.allocateRowId(validTable)
+                    val createdEpochSec = existing?.createdEpochSec ?: epochSec
+                    val encryptedBlob = encryptColumn(
+                        tableName = validTable,
                         rowId = rowId,
-                        lookupHmac = lookupHmac,
-                        schemaVersion = schemaVersion,
-                        createdEpochSec = createdEpochSec,
-                        updatedEpochSec = epochSec,
-                        payloadBlob = encryptedBlob
+                        columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB,
+                        plaintext = plaintext
                     )
-                )
-                RawRowFingerprint(
-                    rowId = rowId,
-                    payloadSha256 = sha256(encryptedBlob)
-                )
+                    storage.upsertByLookupHmac(
+                        validTable,
+                        RawEncryptedRow(
+                            rowId = rowId,
+                            lookupHmac = lookupHmac,
+                            schemaVersion = schemaVersion,
+                            createdEpochSec = createdEpochSec,
+                            updatedEpochSec = epochSec,
+                            payloadBlob = encryptedBlob
+                        )
+                    )
+                    RawRowFingerprint(
+                        rowId = rowId,
+                        payloadSha256 = sha256(encryptedBlob)
+                    )
+                }
             }
         }
     }
 
     /**
      * Atomically upserts all [requests] inside a single [EncryptedRowStorage.withTransaction]
-     * call under [storeMutex], acquiring `nava_db_master_key` once for the entire batch and
+     * call under [writeMutex], acquiring `nava_db_master_key` once for the entire batch and
      * returning the resulting [RawRowFingerprint] list in request order.
      */
     suspend fun upsertEncryptedBatchByBlindIndex(
@@ -273,46 +281,48 @@ class EncryptedSqliteStore(
             require(req.schemaVersion > 0) { "schemaVersion must be positive" }
             validated.add(validTable to req)
         }
-        storeMutex.withLock {
+        writeMutex.withLock {
             val masterKey = keyProvider.getOrCreateDbMasterKey()
-            storage.withTransaction {
-                val fingerprints = ArrayList<RawRowFingerprint>(validated.size)
-                for ((validTable, req) in validated) {
-                    val existing = storage.findByLookupHmac(validTable, req.lookupHmac)
-                    val rowId = existing?.rowId ?: storage.allocateRowId(validTable)
-                    val createdEpochSec = existing?.createdEpochSec ?: req.epochSec
-                    val aad = aesGcmEngine.buildRowAad(
-                        tableName = validTable,
-                        rowId = rowId,
-                        columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB
-                    )
-                    val encryptedBlob = try {
-                        aesGcmEngine.encrypt(masterKey, req.plaintext, aad)
-                    } catch (e: Throwable) {
-                        if (KeyUnavailability.isPermanentKeyLoss(e)) {
-                            invalidateKeyHandleIfSupported(KeyAliases.DB_MASTER_KEY)
+            lifecycleLock.read {
+                storage.withTransaction {
+                    val fingerprints = ArrayList<RawRowFingerprint>(validated.size)
+                    for ((validTable, req) in validated) {
+                        val existing = storage.findByLookupHmac(validTable, req.lookupHmac)
+                        val rowId = existing?.rowId ?: storage.allocateRowId(validTable)
+                        val createdEpochSec = existing?.createdEpochSec ?: req.epochSec
+                        val aad = aesGcmEngine.buildRowAad(
+                            tableName = validTable,
+                            rowId = rowId,
+                            columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB
+                        )
+                        val encryptedBlob = try {
+                            aesGcmEngine.encrypt(masterKey, req.plaintext, aad)
+                        } catch (e: Throwable) {
+                            if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                                invalidateKeyHandleIfSupported(KeyAliases.DB_MASTER_KEY)
+                            }
+                            throw e
                         }
-                        throw e
+                        storage.upsertByLookupHmac(
+                            validTable,
+                            RawEncryptedRow(
+                                rowId = rowId,
+                                lookupHmac = req.lookupHmac,
+                                schemaVersion = req.schemaVersion,
+                                createdEpochSec = createdEpochSec,
+                                updatedEpochSec = req.epochSec,
+                                payloadBlob = encryptedBlob
+                            )
+                        )
+                        fingerprints.add(
+                            RawRowFingerprint(
+                                rowId = rowId,
+                                payloadSha256 = sha256(encryptedBlob)
+                            )
+                        )
                     }
-                    storage.upsertByLookupHmac(
-                        validTable,
-                        RawEncryptedRow(
-                            rowId = rowId,
-                            lookupHmac = req.lookupHmac,
-                            schemaVersion = req.schemaVersion,
-                            createdEpochSec = createdEpochSec,
-                            updatedEpochSec = req.epochSec,
-                            payloadBlob = encryptedBlob
-                        )
-                    )
-                    fingerprints.add(
-                        RawRowFingerprint(
-                            rowId = rowId,
-                            payloadSha256 = sha256(encryptedBlob)
-                        )
-                    )
+                    fingerprints
                 }
-                fingerprints
             }
         }
     }
@@ -328,13 +338,13 @@ class EncryptedSqliteStore(
     ): RawRowFingerprint? = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
-        storeMutex.withLock {
-            val raw = storage.findByLookupHmac(validTable, lookupHmac) ?: return@withLock null
-            RawRowFingerprint(
-                rowId = raw.rowId,
-                payloadSha256 = sha256(raw.payloadBlob)
-            )
-        }
+        val raw = lifecycleLock.read {
+            storage.findByLookupHmac(validTable, lookupHmac)
+        } ?: return@withContext null
+        RawRowFingerprint(
+            rowId = raw.rowId,
+            payloadSha256 = sha256(raw.payloadBlob)
+        )
     }
 
     /** Looks up and decrypts the row matching [lookupHmac] in [tableName], or returns null. */
@@ -344,10 +354,10 @@ class EncryptedSqliteStore(
     ): DecryptedRow? = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
-        storeMutex.withLock {
-            val raw = storage.findByLookupHmac(validTable, lookupHmac) ?: return@withLock null
-            decryptRow(validTable, raw)
-        }
+        val raw = lifecycleLock.read {
+            storage.findByLookupHmac(validTable, lookupHmac)
+        } ?: return@withContext null
+        decryptRow(validTable, raw)
     }
 
     /**
@@ -360,16 +370,16 @@ class EncryptedSqliteStore(
     ): DecryptedRowWithFingerprint? = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
-        storeMutex.withLock {
-            val raw = storage.findByLookupHmac(validTable, lookupHmac) ?: return@withLock null
-            DecryptedRowWithFingerprint(
-                row = decryptRow(validTable, raw),
-                fingerprint = RawRowFingerprint(
-                    rowId = raw.rowId,
-                    payloadSha256 = sha256(raw.payloadBlob)
-                )
+        val raw = lifecycleLock.read {
+            storage.findByLookupHmac(validTable, lookupHmac)
+        } ?: return@withContext null
+        DecryptedRowWithFingerprint(
+            row = decryptRow(validTable, raw),
+            fingerprint = RawRowFingerprint(
+                rowId = raw.rowId,
+                payloadSha256 = sha256(raw.payloadBlob)
             )
-        }
+        )
     }
 
     /** Looks up and decrypts the row matching [rowId] in [tableName], or returns null. */
@@ -379,18 +389,19 @@ class EncryptedSqliteStore(
     ): DecryptedRow? = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(rowId > 0L) { "rowId must be positive" }
-        storeMutex.withLock {
-            val raw = storage.findByRowId(validTable, rowId) ?: return@withLock null
-            decryptRow(validTable, raw)
-        }
+        val raw = lifecycleLock.read {
+            storage.findByRowId(validTable, rowId)
+        } ?: return@withContext null
+        decryptRow(validTable, raw)
     }
 
     /** Lists and decrypts all rows in [tableName]. */
     suspend fun listAllDecrypted(tableName: String): List<DecryptedRow> = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
-        storeMutex.withLock {
-            decryptRowsOrZeroize(validTable, storage.listRows(validTable))
+        val rawRows = lifecycleLock.read {
+            storage.listRows(validTable)
         }
+        decryptRowsOrZeroize(validTable, rawRows)
     }
 
     /**
@@ -401,30 +412,30 @@ class EncryptedSqliteStore(
         tableName: String
     ): List<DecryptedRowWithFingerprint> = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
-        storeMutex.withLock {
-            val rawRows = storage.listRows(validTable)
-            if (rawRows.isEmpty()) return@withLock emptyList()
-            val masterKey = keyProvider.getOrCreateDbMasterKey()
-            val result = ArrayList<DecryptedRowWithFingerprint>(rawRows.size)
-            try {
-                for (raw in rawRows) {
-                    result.add(
-                        DecryptedRowWithFingerprint(
-                            row = decryptRowWithKey(validTable, raw, masterKey),
-                            fingerprint = RawRowFingerprint(
-                                rowId = raw.rowId,
-                                payloadSha256 = sha256(raw.payloadBlob)
-                            )
+        val rawRows = lifecycleLock.read {
+            storage.listRows(validTable)
+        }
+        if (rawRows.isEmpty()) return@withContext emptyList()
+        val masterKey = keyProvider.getOrCreateDbMasterKey()
+        val result = ArrayList<DecryptedRowWithFingerprint>(rawRows.size)
+        try {
+            for (raw in rawRows) {
+                result.add(
+                    DecryptedRowWithFingerprint(
+                        row = decryptRowWithKey(validTable, raw, masterKey),
+                        fingerprint = RawRowFingerprint(
+                            rowId = raw.rowId,
+                            payloadSha256 = sha256(raw.payloadBlob)
                         )
                     )
-                }
-                result
-            } catch (e: Throwable) {
-                for (entry in result) {
-                    entry.zeroize()
-                }
-                throw e
+                )
             }
+            result
+        } catch (e: Throwable) {
+            for (entry in result) {
+                entry.zeroize()
+            }
+            throw e
         }
     }
 
@@ -436,29 +447,29 @@ class EncryptedSqliteStore(
     suspend fun listAllDecryptedSkippingCorrupt(tableName: String): List<DecryptedRow> =
         withContext(dispatcher) {
             val validTable = EncryptedTableSchema.validateTableName(tableName)
-            storeMutex.withLock {
-                val rawRows = storage.listRows(validTable)
-                if (rawRows.isEmpty()) return@withLock emptyList()
-                val masterKey = keyProvider.getOrCreateDbMasterKey()
-                val result = ArrayList<DecryptedRow>(rawRows.size)
-                try {
-                    for (raw in rawRows) {
-                        try {
-                            result.add(decryptRowWithKey(validTable, raw, masterKey))
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (e: Exception) {
-                            if (KeyUnavailability.isTransient(e) || KeyUnavailability.isPermanentKeyLoss(e)) {
-                                throw e
-                            }
-                            // Tampered, truncated, or otherwise corrupted row: skipped.
+            val rawRows = lifecycleLock.read {
+                storage.listRows(validTable)
+            }
+            if (rawRows.isEmpty()) return@withContext emptyList()
+            val masterKey = keyProvider.getOrCreateDbMasterKey()
+            val result = ArrayList<DecryptedRow>(rawRows.size)
+            try {
+                for (raw in rawRows) {
+                    try {
+                        result.add(decryptRowWithKey(validTable, raw, masterKey))
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        if (KeyUnavailability.isTransient(e) || KeyUnavailability.isPermanentKeyLoss(e)) {
+                            throw e
                         }
+                        // Tampered, truncated, or otherwise corrupted row: skipped.
                     }
-                    result
-                } catch (e: Throwable) {
-                    for (decrypted in result) decrypted.zeroize()
-                    throw e
                 }
+                result
+            } catch (e: Throwable) {
+                for (decrypted in result) decrypted.zeroize()
+                throw e
             }
         }
 
@@ -469,9 +480,10 @@ class EncryptedSqliteStore(
     ): List<DecryptedRow> = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         if (limit <= 0) return@withContext emptyList()
-        storeMutex.withLock {
-            decryptRowsOrZeroize(validTable, storage.listRecent(validTable, limit))
+        val rawRows = lifecycleLock.read {
+            storage.listRecent(validTable, limit)
         }
+        decryptRowsOrZeroize(validTable, rawRows)
     }
 
     /**
@@ -486,12 +498,10 @@ class EncryptedSqliteStore(
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
         if (limit <= 0) return@withContext emptyList()
-        storeMutex.withLock {
-            decryptRowsOrZeroize(
-                validTable,
-                storage.listRecentByLookupHmac(validTable, lookupHmac, limit)
-            )
+        val rawRows = lifecycleLock.read {
+            storage.listRecentByLookupHmac(validTable, lookupHmac, limit)
         }
+        decryptRowsOrZeroize(validTable, rawRows)
     }
 
     /** Deletes rows matching [lookupHmac] in [tableName]. */
@@ -501,8 +511,10 @@ class EncryptedSqliteStore(
     ): Boolean = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
-        storeMutex.withLock {
-            storage.deleteByLookupHmac(validTable, lookupHmac)
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.deleteByLookupHmac(validTable, lookupHmac)
+            }
         }
     }
 
@@ -513,8 +525,10 @@ class EncryptedSqliteStore(
     ): Boolean = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(rowId > 0L) { "rowId must be positive" }
-        storeMutex.withLock {
-            storage.deleteByRowId(validTable, rowId)
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.deleteByRowId(validTable, rowId)
+            }
         }
     }
 
@@ -524,8 +538,10 @@ class EncryptedSqliteStore(
         maxEntries: Int
     ): Int = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
-        storeMutex.withLock {
-            storage.deleteOlderThanMaxCount(validTable, maxEntries)
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.deleteOlderThanMaxCount(validTable, maxEntries)
+            }
         }
     }
 
@@ -537,15 +553,19 @@ class EncryptedSqliteStore(
     ): Boolean = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(rowId > 0L) { "rowId must be positive" }
-        storeMutex.withLock {
-            storage.touchUpdatedEpochSec(validTable, rowId, updatedEpochSec)
+        writeMutex.withLock {
+            lifecycleLock.read {
+                storage.touchUpdatedEpochSec(validTable, rowId, updatedEpochSec)
+            }
         }
     }
 
     /** Closes the underlying storage backend. */
     suspend fun close() = withContext(dispatcher) {
-        storeMutex.withLock {
-            storage.close()
+        writeMutex.withLock {
+            lifecycleLock.write {
+                storage.close()
+            }
         }
     }
 
