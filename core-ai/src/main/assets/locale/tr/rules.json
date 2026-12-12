@@ -465,6 +465,7 @@
     "daily_briefing": ["brifing", "sabah", "gunluk", "bugun"],
     "create_notification_watcher": ["haber", "uyar", "uyari", "nobetci", "gelirse", "gelince", "takip", "mail", "eposta", "sms", "bildirim"],
     "manage_notification_watchers": ["nobetci", "nobetciler", "uyari", "uyarilar", "takip"],
+    "modify_notification_watcher": ["nobetci", "nobetciler", "uyari", "uyarilar", "takip", "sil", "duraklat", "durdur", "iptal", "devam"],
     "saf_read": ["dosya", "dosyalar", "klasor", "belge"],
     "saf_write": ["dosya", "klasor", "belge", "kaydet"],
     "saf_delete": ["dosya", "belge", "sil"],
