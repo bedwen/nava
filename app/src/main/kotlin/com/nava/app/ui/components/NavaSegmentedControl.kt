@@ -64,7 +64,7 @@ fun <T> NavaSegmentedControl(
     selectedContainerColor: Color = NavaThemeExtras.colors.surfaceCard,
     unselectedContainerColor: Color = Color.Transparent,
     selectedBorder: BorderStroke? = null,
-    selectedContentColor: Color = NavaThemeExtras.colors.trustNavy,
+    selectedContentColor: Color = NavaThemeExtras.colors.accentOnSurface,
     unselectedContentColor: Color = NavaThemeExtras.colors.inkSecondary,
     textStyle: TextStyle = MaterialTheme.typography.labelLarge,
     selectedFontWeight: FontWeight = FontWeight.SemiBold,
