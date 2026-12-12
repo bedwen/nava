@@ -8,6 +8,7 @@ import com.nava.domain.automation.ScheduledReminderPort
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
+import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
 import com.nava.domain.security.Gemma4InputSanitizer
 import com.nava.domain.security.PermissionEvaluatorPort
@@ -62,7 +63,9 @@ class DailyBriefingBuilder(
 
     suspend fun buildBriefing(
         nowEpochMs: Long,
-        config: MorningBriefingConfig = MorningBriefingConfig(enabled = true)
+        config: MorningBriefingConfig = MorningBriefingConfig(enabled = true),
+        isUserConfirmed: Boolean = false,
+        isBiometricApproved: Boolean = false
     ): DailyBriefingResult {
         val endOfWindowMs = nowEpochMs + ScheduledReminder.MILLIS_PER_DAY
         val timeFmt = SimpleDateFormat("HH:mm", Locale.US).apply { this.timeZone = this@DailyBriefingBuilder.timeZone }
@@ -70,10 +73,14 @@ class DailyBriefingBuilder(
         val calendarLines = ArrayList<String>()
         var hasUntrusted = false
         if (config.includeCalendar && calendarGateway != null) {
-            val calAllowed = permissionEvaluator.evaluateCapability(
-                ToolTargetIds.CALENDAR,
-                AtomicCapability.DATA_READ
-            ).isAllowed
+            val calAllowed = isConfirmationSatisfied(
+                level = permissionEvaluator.evaluateCapability(
+                    ToolTargetIds.CALENDAR,
+                    AtomicCapability.DATA_READ
+                ),
+                isUserConfirmed = isUserConfirmed,
+                isBiometricApproved = isBiometricApproved
+            )
             if (calAllowed) {
                 val startOfDayMs = startOfLocalDayEpochMs(nowEpochMs)
                 val endOfDayMs = startOfDayMs + ScheduledReminder.MILLIS_PER_DAY
@@ -96,13 +103,23 @@ class DailyBriefingBuilder(
 
         val reminderLines = ArrayList<String>()
         if (config.includeReminders) {
-            val remindersAllowed = permissionEvaluator.evaluateCapability(
-                ToolTargetIds.REMINDERS,
-                AtomicCapability.DATA_READ
-            ).isAllowed || permissionEvaluator.evaluateCapability(
-                ToolTargetIds.CLOCK,
-                AtomicCapability.DATA_READ
-            ).isAllowed
+            val reminderLevels = listOf(
+                permissionEvaluator.evaluateCapability(
+                    ToolTargetIds.REMINDERS,
+                    AtomicCapability.DATA_READ
+                ),
+                permissionEvaluator.evaluateCapability(
+                    ToolTargetIds.CLOCK,
+                    AtomicCapability.DATA_READ
+                )
+            )
+            val hasUnsatisfiedReminderGate = reminderLevels.any { level ->
+                level.requiresInteractivePrompt &&
+                    !isConfirmationSatisfied(level, isUserConfirmed, isBiometricApproved)
+            }
+            val remindersAllowed = !hasUnsatisfiedReminderGate && reminderLevels.any { level ->
+                isConfirmationSatisfied(level, isUserConfirmed, isBiometricApproved)
+            }
             if (remindersAllowed) {
                 val startOfDayMs = startOfLocalDayEpochMs(nowEpochMs)
                 val active = runCatching { reminderPort.listActiveReminders() }
@@ -130,7 +147,7 @@ class DailyBriefingBuilder(
             )
             for (item in recent) {
                 val itemTarget = ToolTargetIds.forPackage(item.packageName)
-                if (!permissionEvaluator.evaluateCapability(itemTarget, AtomicCapability.NOTIFICATION_READ).isAllowed) {
+                if (permissionEvaluator.evaluateCapability(itemTarget, AtomicCapability.NOTIFICATION_READ) != ConfirmationLevel.AUTO) {
                     continue
                 }
                 hasUntrusted = true
@@ -177,6 +194,19 @@ class DailyBriefingBuilder(
             hasUntrustedExternalContent = hasUntrusted,
             totalItemCount = totalCount
         )
+    }
+
+    private fun isConfirmationSatisfied(
+        level: ConfirmationLevel,
+        isUserConfirmed: Boolean,
+        isBiometricApproved: Boolean
+    ): Boolean {
+        return when (level) {
+            ConfirmationLevel.AUTO -> true
+            ConfirmationLevel.PROMPT_CARD -> isUserConfirmed || isBiometricApproved
+            ConfirmationLevel.BIOMETRIC -> isBiometricApproved
+            ConfirmationLevel.DISABLED -> false
+        }
     }
 
     private fun flattenSingleLine(input: String): String {
@@ -230,7 +260,12 @@ class DailyBriefingTool(
         arguments: Map<String, Tainted<SlotValueAst>>
     ): ToolResult {
         val now = clock()
-        val result = builder.buildBriefing(nowEpochMs = now, config = configProvider())
+        val result = builder.buildBriefing(
+            nowEpochMs = now,
+            config = configProvider(),
+            isUserConfirmed = context.isUserConfirmed && !context.isUnattendedBackground,
+            isBiometricApproved = context.isBiometricApproved && !context.isUnattendedBackground
+        )
         val outputProvenance = if (result.hasUntrustedExternalContent) {
             DataProvenance.UNTRUSTED_EXTERNAL
         } else {

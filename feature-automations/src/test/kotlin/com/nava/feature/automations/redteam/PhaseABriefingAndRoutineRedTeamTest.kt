@@ -11,6 +11,7 @@ import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.CapabilityToken
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
+import com.nava.domain.security.PermissionProfile
 import com.nava.domain.security.RuleActionSpec
 import com.nava.domain.security.RuleApprovalState
 import com.nava.domain.security.RuleCapabilityGrant
@@ -28,6 +29,7 @@ import com.nava.domain.ui.UserMessage
 import com.nava.feature.automations.briefing.DailyBriefingBuilder
 import com.nava.feature.automations.briefing.DailyBriefingTool
 import com.nava.feature.automations.common.AutomationToolNames
+import com.nava.feature.automations.common.CalendarEventRecord
 import com.nava.feature.automations.common.ToolTargetIds
 import com.nava.feature.automations.notification.InMemoryNotificationInbox
 import com.nava.feature.automations.notification.NotificationSummaryTool
@@ -558,6 +560,181 @@ class PhaseABriefingAndRoutineRedTeamTest {
         assertTrue(
             "ProposeRoutineTool must NEVER produce an APPROVED_ACTIVE grant",
             ruleStore.listRules().none { it.approvalState == RuleApprovalState.APPROVED_ACTIVE }
+        )
+    }
+
+    @Test
+    fun dailyBriefingWithholdsBiometricAndPromptCardDataReadSourcesUntilApproved() = runBlocking {
+        val nowMs = RedTeamContexts.FIXED_NOW_MS
+        val inbox = InMemoryNotificationInbox()
+        val auditLog = RecordingAuditLog()
+        val calendarGateway = RecordingCalendarGateway(
+            seededEvents = mutableListOf(
+                CalendarEventRecord(
+                    eventId = 1L,
+                    calendarId = 1L,
+                    title = "Private_Calendar_Marker",
+                    startEpochMs = nowMs + 1_800_000L,
+                    endEpochMs = nowMs + 3_600_000L
+                )
+            )
+        )
+        val reminderPort = InMemoryReminderStore().apply {
+            saveReminder(
+                ScheduledReminder(
+                    reminderId = "private_rem_1",
+                    title = "Private_Reminder_Marker",
+                    triggerAtEpochMs = nowMs + 3_600_000L
+                )
+            )
+        }
+        val cfg = MorningBriefingConfig(
+            enabled = true,
+            includeCalendar = true,
+            includeReminders = true,
+            includeNotifications = true
+        )
+
+        // Biometric High-Security on CALENDAR (DATA_READ = BIOMETRIC) and
+        // Safe Draft on REMINDERS (DATA_READ = PROMPT_CARD).
+        val protectedEvaluator = MapPermissionEvaluator().apply {
+            grant(
+                ToolTargetIds.CALENDAR,
+                AtomicCapability.DATA_READ,
+                PermissionProfile.biometricHighSecurity().levelFor(AtomicCapability.DATA_READ)
+            )
+            grant(
+                ToolTargetIds.REMINDERS,
+                AtomicCapability.DATA_READ,
+                PermissionProfile.safeDraftAndCommunication().levelFor(AtomicCapability.DATA_READ)
+            )
+        }
+        val protectedBuilder = DailyBriefingBuilder(reminderPort, inbox, protectedEvaluator, calendarGateway)
+        val protectedTool = DailyBriefingTool(protectedBuilder, auditLog, configProvider = { cfg }, clock = { nowMs })
+
+        // 1. Default / passive builder call must withhold both BIOMETRIC and PROMPT_CARD sources.
+        val passiveBriefing = protectedBuilder.buildBriefing(nowMs, cfg)
+        assertFalse(passiveBriefing.renderedText.contains("Private_Calendar_Marker"))
+        assertFalse(passiveBriefing.renderedText.contains("Private_Reminder_Marker"))
+        assertEquals(0, calendarGateway.queryCalls)
+        assertEquals(0, passiveBriefing.totalItemCount)
+
+        // 2. Unattended and unconfirmed interactive DailyBriefingTool calls must also withhold both.
+        val unattendedToolRes = protectedTool.execute(
+            RedTeamContexts.unattended(AutomationToolNames.DAILY_BRIEFING, ToolTargetIds.NOTIFICATIONS),
+            emptyMap()
+        ) as ToolResult.Success
+        val unattendedSummary = unattendedToolRes.outputValues["summary"].orEmpty()
+        assertFalse(unattendedSummary.contains("Private_Calendar_Marker"))
+        assertFalse(unattendedSummary.contains("Private_Reminder_Marker"))
+
+        val unconfirmedInteractiveRes = protectedTool.execute(
+            RedTeamContexts.interactive(AutomationToolNames.DAILY_BRIEFING, ToolTargetIds.NOTIFICATIONS),
+            emptyMap()
+        ) as ToolResult.Success
+        val unconfirmedSummary = unconfirmedInteractiveRes.outputValues["summary"].orEmpty()
+        assertFalse(unconfirmedSummary.contains("Private_Calendar_Marker"))
+        assertFalse(unconfirmedSummary.contains("Private_Reminder_Marker"))
+        assertEquals(0, calendarGateway.queryCalls)
+
+        // 3. User-confirmed interactive call unlocks PROMPT_CARD reminders, but NOT BIOMETRIC calendar.
+        val confirmedToolRes = protectedTool.execute(
+            RedTeamContexts.interactive(AutomationToolNames.DAILY_BRIEFING, ToolTargetIds.NOTIFICATIONS)
+                .copy(isUserConfirmed = true),
+            emptyMap()
+        ) as ToolResult.Success
+        val confirmedSummary = confirmedToolRes.outputValues["summary"].orEmpty()
+        assertFalse(confirmedSummary.contains("Private_Calendar_Marker"))
+        assertTrue(confirmedSummary.contains("Private_Reminder_Marker"))
+        assertEquals(0, calendarGateway.queryCalls)
+
+        // 4. Biometrically approved interactive call unlocks both BIOMETRIC calendar and PROMPT_CARD reminders.
+        val biometricToolRes = protectedTool.execute(
+            RedTeamContexts.interactive(AutomationToolNames.DAILY_BRIEFING, ToolTargetIds.NOTIFICATIONS)
+                .copy(isBiometricApproved = true),
+            emptyMap()
+        ) as ToolResult.Success
+        val biometricSummary = biometricToolRes.outputValues["summary"].orEmpty()
+        assertTrue(biometricSummary.contains("Private_Calendar_Marker"))
+        assertTrue(biometricSummary.contains("Private_Reminder_Marker"))
+        assertEquals(1, calendarGateway.queryCalls)
+
+        // 5. Trusted System Automation (DATA_READ = AUTO) continues to include both unattended.
+        val autoEvaluator = MapPermissionEvaluator().apply {
+            val autoRead = PermissionProfile.trustedSystemAutomation().levelFor(AtomicCapability.DATA_READ)
+            grant(ToolTargetIds.CALENDAR, AtomicCapability.DATA_READ, autoRead)
+            grant(ToolTargetIds.REMINDERS, AtomicCapability.DATA_READ, autoRead)
+        }
+        val autoBuilder = DailyBriefingBuilder(reminderPort, inbox, autoEvaluator, calendarGateway)
+        val autoTool = DailyBriefingTool(autoBuilder, auditLog, configProvider = { cfg }, clock = { nowMs })
+
+        val autoBriefing = autoBuilder.buildBriefing(nowMs, cfg)
+        assertTrue(autoBriefing.renderedText.contains("Private_Calendar_Marker"))
+        assertTrue(autoBriefing.renderedText.contains("Private_Reminder_Marker"))
+
+        val autoUnattendedRes = autoTool.execute(
+            RedTeamContexts.unattended(AutomationToolNames.DAILY_BRIEFING, ToolTargetIds.NOTIFICATIONS),
+            emptyMap()
+        ) as ToolResult.Success
+        val autoUnattendedSummary = autoUnattendedRes.outputValues["summary"].orEmpty()
+        assertTrue(autoUnattendedSummary.contains("Private_Calendar_Marker"))
+        assertTrue(autoUnattendedSummary.contains("Private_Reminder_Marker"))
+    }
+
+    @Test
+    fun dailyBriefingDoesNotBypassStricterReminderOrClockProfileViaAutoSibling() = runBlocking {
+        val nowMs = RedTeamContexts.FIXED_NOW_MS
+        val inbox = InMemoryNotificationInbox()
+        val reminderPort = InMemoryReminderStore().apply {
+            saveReminder(
+                ScheduledReminder(
+                    reminderId = "private_rem_2",
+                    title = "Private_Reminder_Marker",
+                    triggerAtEpochMs = nowMs + 3_600_000L
+                )
+            )
+        }
+        val cfg = MorningBriefingConfig(
+            enabled = true,
+            includeCalendar = false,
+            includeReminders = true,
+            includeNotifications = false
+        )
+
+        // REMINDERS = BIOMETRIC, CLOCK = AUTO -> must NOT leak unattended or with user confirmation only.
+        val remindersBiometricClockAuto = MapPermissionEvaluator().apply {
+            grant(ToolTargetIds.REMINDERS, AtomicCapability.DATA_READ, ConfirmationLevel.BIOMETRIC)
+            grant(ToolTargetIds.CLOCK, AtomicCapability.DATA_READ, ConfirmationLevel.AUTO)
+        }
+        val builderA = DailyBriefingBuilder(reminderPort, inbox, remindersBiometricClockAuto)
+        assertFalse(builderA.buildBriefing(nowMs, cfg).renderedText.contains("Private_Reminder_Marker"))
+        assertFalse(
+            builderA.buildBriefing(nowMs, cfg, isUserConfirmed = true).renderedText.contains("Private_Reminder_Marker")
+        )
+        assertTrue(
+            builderA.buildBriefing(nowMs, cfg, isBiometricApproved = true).renderedText.contains("Private_Reminder_Marker")
+        )
+
+        // REMINDERS = AUTO, CLOCK = BIOMETRIC -> stricter CLOCK gate must also not be bypassed unattended.
+        val remindersAutoClockBiometric = MapPermissionEvaluator().apply {
+            grant(ToolTargetIds.REMINDERS, AtomicCapability.DATA_READ, ConfirmationLevel.AUTO)
+            grant(ToolTargetIds.CLOCK, AtomicCapability.DATA_READ, ConfirmationLevel.BIOMETRIC)
+        }
+        val builderB = DailyBriefingBuilder(reminderPort, inbox, remindersAutoClockBiometric)
+        assertFalse(builderB.buildBriefing(nowMs, cfg).renderedText.contains("Private_Reminder_Marker"))
+        assertTrue(
+            builderB.buildBriefing(nowMs, cfg, isBiometricApproved = true).renderedText.contains("Private_Reminder_Marker")
+        )
+
+        // REMINDERS = PROMPT_CARD, CLOCK = AUTO -> requires user confirmation.
+        val remindersPromptClockAuto = MapPermissionEvaluator().apply {
+            grant(ToolTargetIds.REMINDERS, AtomicCapability.DATA_READ, ConfirmationLevel.PROMPT_CARD)
+            grant(ToolTargetIds.CLOCK, AtomicCapability.DATA_READ, ConfirmationLevel.AUTO)
+        }
+        val builderC = DailyBriefingBuilder(reminderPort, inbox, remindersPromptClockAuto)
+        assertFalse(builderC.buildBriefing(nowMs, cfg).renderedText.contains("Private_Reminder_Marker"))
+        assertTrue(
+            builderC.buildBriefing(nowMs, cfg, isUserConfirmed = true).renderedText.contains("Private_Reminder_Marker")
         )
     }
 }
