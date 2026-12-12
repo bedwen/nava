@@ -8,6 +8,7 @@ import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
 import com.nava.domain.security.PermissionEvaluatorPort
 import com.nava.domain.security.PermissionProfile
+import java.security.MessageDigest
 
 /**
  * Manages user-configured orthogonal [PermissionProfile] definitions and target bindings.
@@ -167,14 +168,26 @@ class ManageProfilesUseCase(
     }
 
     companion object {
+        private const val HEX_CHARS = "0123456789abcdef"
+        private const val SHA256_PREFIX_BYTES = 16
+
         /**
-         * Collision-safe deterministic per-target profile id: sanitized prefix plus a hash of the
-         * full target id. Shared with the permission profiles screen so both edit the same profile.
+         * Collision-safe deterministic per-target profile id: sanitized prefix plus a 128-bit
+         * SHA-256 digest of the full UTF-8 target id. Shared with the permission profiles screen
+         * so both edit the same profile.
          */
         fun perTargetProfileId(targetId: String): String {
             val prefix = targetId.replace(Regex("[^A-Za-z0-9_]"), "_").take(32)
-            val hash = targetId.hashCode().toUInt().toString(16) + targetId.length.toString(16)
-            return "custom_target_${prefix}_$hash"
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(targetId.toByteArray(Charsets.UTF_8))
+            val sha256Hex = buildString(SHA256_PREFIX_BYTES * 2) {
+                for (i in 0 until SHA256_PREFIX_BYTES) {
+                    val byte = digest[i].toInt() and 0xFF
+                    append(HEX_CHARS[byte ushr 4])
+                    append(HEX_CHARS[byte and 0x0F])
+                }
+            }
+            return "custom_target_${prefix}_$sha256Hex"
         }
     }
 }
