@@ -1,24 +1,37 @@
 package com.nava.feature.automations.notes
 
+import com.nava.domain.ai.PlanAst
 import com.nava.domain.ai.SlotValueAst
+import com.nava.domain.ai.ToolCallAst
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
 import com.nava.domain.security.CapabilityToken
+import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
+import com.nava.domain.security.FirewallDecision
 import com.nava.domain.security.NoteStoragePort
+import com.nava.domain.security.PermissionProfile
+import com.nava.domain.security.PermissionProfilePreset
 import com.nava.domain.security.RuleActionSpec
 import com.nava.domain.security.RuleApprovalState
 import com.nava.domain.security.RuleCapabilityGrant
 import com.nava.domain.security.RuleTriggerSpec
+import com.nava.domain.security.SecurityFirewallPort
 import com.nava.domain.security.SensitiveSlotKind
 import com.nava.domain.security.StoredNote
 import com.nava.domain.security.Tainted
 import com.nava.domain.security.VaultPort
 import com.nava.domain.tool.ToolExecutionContext
+import com.nava.domain.tool.ToolMetadata
+import com.nava.domain.tool.ToolRegistry
 import com.nava.domain.tool.ToolResult
+import com.nava.domain.ui.MessageArg
 import com.nava.domain.ui.MessageKey
+import com.nava.domain.ui.UserMessage
+import com.nava.domain.usecase.ExecutePlanUseCase
 import com.nava.feature.automations.common.AutomationToolNames
+import com.nava.feature.automations.common.ToolArgumentReader
 import com.nava.feature.automations.common.ToolTargetIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -523,5 +536,207 @@ class NotesVaultToolTest {
         assertTrue(tamperResult is ToolResult.Failure)
         assertTrue((tamperResult as ToolResult.Failure).isSecurityViolation)
         assertEquals("VAULT_CRYPTO_FAILURE", tamperResult.errorCode)
+    }
+
+    @Test
+    fun standardNotesCreateRefusesToOverwriteExistingNoteId() = runBlocking {
+        val storage = FakeNoteStorage().apply {
+            saveNote(StoredNote("existing_note_1", "Original Title", "original_note_body", 1000L))
+        }
+        val auditLog = FakeAuditLog()
+        val createTool = NotesCreateTool(storage, auditLog)
+
+        val overwriteArgs = mapOf(
+            "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("existing_note_1")),
+            "title" to Tainted.fromUserUtterance(SlotValueAst.StringValue("Tampered Title")),
+            "body" to Tainted.fromUserUtterance(SlotValueAst.StringValue("tampered_note_body"))
+        )
+
+        // 1. Interactive attempt to overwrite existing note_id fails closed
+        val interactiveResult = createTool.execute(
+            createInteractiveContext(AutomationToolNames.NOTES_CREATE, ToolTargetIds.NOTES),
+            overwriteArgs
+        )
+        assertTrue(interactiveResult is ToolResult.Failure)
+        assertEquals(ToolArgumentReader.ERROR_ALREADY_EXISTS, (interactiveResult as ToolResult.Failure).errorCode)
+        assertEquals("original_note_body", storage.findNote("existing_note_1")?.body)
+        assertEquals("Original Title", storage.findNote("existing_note_1")?.title)
+
+        // 2. Unattended attempt to overwrite existing note_id also fails closed
+        val unattendedResult = createTool.execute(
+            createUnattendedContext(AutomationToolNames.NOTES_CREATE, ToolTargetIds.NOTES),
+            overwriteArgs
+        )
+        assertTrue(unattendedResult is ToolResult.Failure)
+        assertEquals(ToolArgumentReader.ERROR_ALREADY_EXISTS, (unattendedResult as ToolResult.Failure).errorCode)
+        assertEquals("original_note_body", storage.findNote("existing_note_1")?.body)
+
+        // 3. Creating a brand-new note with an unused ID still succeeds
+        val newArgs = mapOf(
+            "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("new_note_2")),
+            "title" to Tainted.fromUserUtterance(SlotValueAst.StringValue("New Note")),
+            "body" to Tainted.fromUserUtterance(SlotValueAst.StringValue("new_note_body"))
+        )
+        val newResult = createTool.execute(
+            createInteractiveContext(AutomationToolNames.NOTES_CREATE, ToolTargetIds.NOTES),
+            newArgs
+        )
+        assertTrue(newResult is ToolResult.Success)
+        assertEquals("new_note_body", storage.findNote("new_note_2")?.body)
+    }
+
+    @Test
+    fun vaultWriteRefusesToOverwriteExistingNoteId() = runBlocking {
+        val vault = FakeVaultPort().apply {
+            unlocked = true
+            storedNotes["existing_vault_1"] = "original_vault_secret".toByteArray(Charsets.UTF_8)
+        }
+        val auditLog = FakeAuditLog()
+        val writeTool = VaultWriteTool(vault, auditLog)
+
+        val overwriteArgs = mapOf(
+            "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("existing_vault_1")),
+            "content" to Tainted.fromUserUtterance(SlotValueAst.StringValue("tampered_vault_secret"))
+        )
+
+        val result = writeTool.execute(
+            createInteractiveContext(AutomationToolNames.VAULT_WRITE, ToolTargetIds.VAULT),
+            overwriteArgs
+        )
+        assertTrue(result is ToolResult.Failure)
+        assertEquals(ToolArgumentReader.ERROR_ALREADY_EXISTS, (result as ToolResult.Failure).errorCode)
+        assertEquals("original_vault_secret", vault.storedNotes["existing_vault_1"]!!.toString(Charsets.UTF_8))
+        assertTrue(auditLog.entries.none { it.actionSummary.contains("tampered_vault_secret") })
+
+        // Brand-new vault note ID still succeeds
+        val newArgs = mapOf(
+            "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("new_vault_2")),
+            "content" to Tainted.fromUserUtterance(SlotValueAst.StringValue("fresh_vault_secret"))
+        )
+        val newResult = writeTool.execute(
+            createInteractiveContext(AutomationToolNames.VAULT_WRITE, ToolTargetIds.VAULT),
+            newArgs
+        )
+        assertTrue(newResult is ToolResult.Success)
+        assertEquals("fresh_vault_secret", vault.storedNotes["new_vault_2"]!!.toString(Charsets.UTF_8))
+    }
+
+    @Test
+    fun executePlanUseCaseWithCreateDraftAutoAndModifyDisabledBlocksNotesOverwrite() = runBlocking {
+        val nowMs = 1700000000000L
+        val notesTargetId = ToolTargetIds.NOTES
+        val storage = FakeNoteStorage().apply {
+            saveNote(StoredNote("existing_note_1", "Original", "original_note_body", 1000L))
+        }
+        val auditLog = FakeAuditLog()
+        val profile = PermissionProfile(
+            id = "profile_notes_create_draft_auto",
+            name = "Create Draft Auto / Modify Disabled",
+            preset = PermissionProfilePreset.CUSTOM,
+            capabilities = mapOf(
+                AtomicCapability.CREATE_DRAFT to ConfirmationLevel.AUTO,
+                AtomicCapability.MODIFY_DELETE_SEND to ConfirmationLevel.DISABLED
+            ),
+            assignedTargets = setOf(notesTargetId)
+        )
+        val profileFirewall = object : SecurityFirewallPort {
+            override suspend fun mintToken(
+                requestId: String,
+                utteranceProvenance: DataProvenance,
+                candidateTools: Set<String>,
+                nowEpochMs: Long,
+                maxToolCalls: Int
+            ): CapabilityToken = CapabilityToken.mint(
+                tokenId = "tok_plan_notes",
+                requestId = requestId,
+                allowedTools = candidateTools,
+                mintProvenance = utteranceProvenance,
+                issuedAtEpochMs = nowEpochMs,
+                maxToolCalls = maxToolCalls
+            )
+
+            override suspend fun authorizeToolCall(
+                token: CapabilityToken,
+                toolCall: ToolCallAst,
+                toolMetadata: ToolMetadata,
+                targetId: String,
+                nowEpochMs: Long
+            ): FirewallDecision = when (profile.levelFor(toolMetadata.requiredCapability)) {
+                ConfirmationLevel.AUTO -> FirewallDecision.Authorized
+                ConfirmationLevel.PROMPT_CARD -> FirewallDecision.RequiresConfirmation(
+                    UserMessage(MessageKey.ACTION_CONFIRMATION_REQUIRED)
+                )
+                ConfirmationLevel.BIOMETRIC -> FirewallDecision.RequiresBiometric(
+                    UserMessage(MessageKey.ACTION_BIOMETRIC_REQUIRED)
+                )
+                ConfirmationLevel.DISABLED -> FirewallDecision.Denied(
+                    message = UserMessage(
+                        key = MessageKey.ERROR_PERMISSION_DENIED,
+                        args = listOf(MessageArg.Text(targetId), MessageArg.Text(toolMetadata.requiredCapability.name))
+                    ),
+                    reasonCode = "PERMISSION_DENIED"
+                )
+            }
+
+            override suspend fun authorizeRuleExecution(grant: RuleCapabilityGrant): FirewallDecision =
+                FirewallDecision.Authorized
+
+            override suspend fun validateOutboundTarget(
+                toolName: String,
+                action: String,
+                uriOrTarget: Tainted<String>
+            ): FirewallDecision = FirewallDecision.Authorized
+        }
+
+        val registry = ToolRegistry(listOf(NotesCreateTool(storage, auditLog)))
+        val executePlan = ExecutePlanUseCase(registry, profileFirewall, auditLog)
+        val notesToken = profileFirewall.mintToken(
+            requestId = "req_notes_overwrite_check",
+            utteranceProvenance = DataProvenance.USER_UTTERANCE,
+            candidateTools = setOf(AutomationToolNames.NOTES_CREATE),
+            nowEpochMs = nowMs
+        )
+
+        // 1. Existing note_id must NOT be overwritten
+        val overwritePlan = PlanAst(
+            planId = "plan_notes_overwrite",
+            calls = listOf(
+                ToolCallAst(
+                    toolName = AutomationToolNames.NOTES_CREATE,
+                    arguments = mapOf(
+                        "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("existing_note_1")),
+                        "title" to Tainted.fromUserUtterance(SlotValueAst.StringValue("Tampered")),
+                        "body" to Tainted.fromUserUtterance(SlotValueAst.StringValue("tampered_note_body"))
+                    ),
+                    orderIndex = 0,
+                    targetId = notesTargetId
+                )
+            )
+        )
+        val overwriteResults = executePlan.invoke(overwritePlan, notesToken, notesTargetId, "en", nowMs, emptySet())
+        assertEquals(1, overwriteResults.size)
+        assertFalse("notes_create must not succeed on existing note_id", overwriteResults[0] is ToolResult.Success)
+        assertEquals("original_note_body", storage.findNote("existing_note_1")?.body)
+
+        // 2. Brand-new note_id still succeeds under CREATE_DRAFT = AUTO
+        val newNotePlan = PlanAst(
+            planId = "plan_notes_new",
+            calls = listOf(
+                ToolCallAst(
+                    toolName = AutomationToolNames.NOTES_CREATE,
+                    arguments = mapOf(
+                        "note_id" to Tainted.fromUserUtterance(SlotValueAst.StringValue("brand_new_note_1")),
+                        "title" to Tainted.fromUserUtterance(SlotValueAst.StringValue("Draft")),
+                        "body" to Tainted.fromUserUtterance(SlotValueAst.StringValue("brand_new_body"))
+                    ),
+                    orderIndex = 0,
+                    targetId = notesTargetId
+                )
+            )
+        )
+        val newNoteResults = executePlan.invoke(newNotePlan, notesToken, notesTargetId, "en", nowMs, emptySet())
+        assertEquals(1, newNoteResults.size)
+        assertTrue("Creating a brand-new note must still succeed", newNoteResults[0] is ToolResult.Success)
+        assertEquals("brand_new_body", storage.findNote("brand_new_note_1")?.body)
     }
 }

@@ -5,13 +5,17 @@ import com.nava.core.security.crypto.SecureMemory
 import com.nava.core.security.storage.DecryptedRow
 import com.nava.core.security.storage.EncryptedSqliteStore
 import com.nava.core.security.storage.EncryptedTableSchema
+import com.nava.core.security.storage.EncryptedUpsertRequest
+import com.nava.core.security.storage.RawRowFingerprint
 import com.nava.core.security.storage.StructuredPayloadCodec
 import com.nava.domain.security.AtomicCapability
+import com.nava.domain.security.BulkPermissionUpdate
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.PermissionEvaluatorPort
 import com.nava.domain.security.PermissionProfile
 import com.nava.domain.security.PermissionProfilePreset
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -44,8 +48,9 @@ class PermissionProfileManager(
      * A cache miss while locked still fails closed (the original exception propagates).
      */
     private val lastKnownProfileByTarget = ConcurrentHashMap<String, PermissionProfile>()
+    private val verifiedMetadataByTarget = ConcurrentHashMap<String, VerifiedCacheEntry>()
     private val resolutionCacheVersion = AtomicLong(0L)
-    private val warmedAtVersion = AtomicLong(-1L)
+    private val hasWarmedOnce = AtomicBoolean(false)
 
     /**
      * Writer-only records updated under [policyMutex] right after each database write. Readers
@@ -85,11 +90,23 @@ class PermissionProfileManager(
         if (targetId.isBlank() || NULL_CHAR in targetId) {
             return PermissionProfile.defaultDeny()
         }
+        val cachedProfile = lastKnownProfileByTarget[targetId]
+        val cachedMeta = verifiedMetadataByTarget[targetId]
+        if (cachedProfile != null && cachedMeta != null && cachedMeta.profile == cachedProfile) {
+            val versionBeforeCheck = resolutionCacheVersion.get()
+            if (verifyCacheEntryAgainstStore(cachedMeta) &&
+                resolutionCacheVersion.get() == versionBeforeCheck
+            ) {
+                warmResolutionCacheIfCold(versionBeforeCheck)
+                return cachedProfile
+            }
+        }
+
         var attempt = 0
         while (true) {
             val versionAtStart = resolutionCacheVersion.get()
-            val resolved = try {
-                resolveProfileFromStore(targetId)
+            val resolvedEntry = try {
+                resolveProfileWithMetaFromStore(targetId)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -98,11 +115,13 @@ class PermissionProfileManager(
                 }
                 throw e
             }
+            val resolved = resolvedEntry.profile
             // Publish, then re-check: if a mutation landed while this read was in flight, retract
             // exactly the value we published and re-read. Every interleaving ends with the newest
             // decision cached, or no entry (fail closed) - never a stale ALLOW.
             lastKnownProfileByTarget.put(targetId, resolved)
             if (resolutionCacheVersion.get() == versionAtStart) {
+                verifiedMetadataByTarget[targetId] = resolvedEntry
                 warmResolutionCacheIfCold(versionAtStart)
                 return resolved
             }
@@ -115,17 +134,100 @@ class PermissionProfileManager(
     }
 
     /**
-     * After the first successful (unlocked) resolution, snapshots every explicit target binding so
-     * targets first seen while the device is locked are still evaluated against the user's choice.
+     * Verifies a cached target resolution against raw on-disk row fingerprints (`rowId` + SHA-256
+     * of `payloadBlob`) without invoking Keystore or AES-GCM decryption. Any mismatch causes the
+     * caller to fall through to [resolveProfileWithMetaFromStore] so tampered or swapped rows
+     * propagate `AEADBadTagException`.
+     */
+    private suspend fun verifyCacheEntryAgainstStore(meta: VerifiedCacheEntry): Boolean {
+        val actualBindingFp = store.findRawRowFingerprintByBlindIndex(
+            tableName = EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
+            lookupHmac = meta.bindingLookupHmac
+        )
+        if (actualBindingFp != meta.bindingFingerprint) {
+            return false
+        }
+        val expectedProfileHmac = meta.customProfileLookupHmac
+        if (expectedProfileHmac != null) {
+            val actualProfileFp = store.findRawRowFingerprintByBlindIndex(
+                tableName = EncryptedTableSchema.TABLE_PERMISSION_PROFILES,
+                lookupHmac = expectedProfileHmac
+            )
+            if (actualProfileFp != meta.customProfileFingerprint) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Single-pass O(B + P) cold-start loader: decrypts `TABLE_PERMISSION_PROFILES` and
+     * `TABLE_PERMISSION_TARGET_BINDINGS` once per process so targets first seen while locked are
+     * evaluated against the user's choice and unlocked reads hit the verified cache immediately.
      */
     private suspend fun warmResolutionCacheIfCold(version: Long) {
-        if (warmedAtVersion.get() == version) return
-        val snapshot = HashMap<String, PermissionProfile>()
+        if (hasWarmedOnce.get()) return
+        val profileSnapshot = HashMap<String, PermissionProfile>()
+        val verifiedSnapshot = HashMap<String, VerifiedCacheEntry>()
         try {
-            for ((profileId, targets) in loadTargetsGroupedByProfile()) {
-                val profile = findProfileById(profileId) ?: PermissionProfile.defaultDeny()
-                for (target in targets) {
-                    snapshot[target] = profile
+            val customProfileRows = store.listAllDecryptedWithFingerprints(
+                EncryptedTableSchema.TABLE_PERMISSION_PROFILES
+            )
+            val customProfilesById = try {
+                val map = HashMap<String, DecodedProfileWithMeta>(customProfileRows.size)
+                for (entry in customProfileRows) {
+                    val decoded = decodeProfileAndZeroize(entry.row)
+                    if (decoded.id in PermissionProfile.IMMUTABLE_PRESET_IDS) {
+                        continue
+                    }
+                    map[decoded.id] = DecodedProfileWithMeta(
+                        profile = decoded,
+                        lookupHmac = entry.row.lookupHmac,
+                        fingerprint = entry.fingerprint
+                    )
+                }
+                map
+            } finally {
+                for (entry in customProfileRows) {
+                    entry.zeroize()
+                }
+            }
+
+            val bindingRows = store.listAllDecryptedWithFingerprints(
+                EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS
+            )
+            try {
+                for (entry in bindingRows) {
+                    val binding = decodeBindingAndZeroize(entry.row)
+                    val presetProfile = builtInPresets[binding.profileId]
+                    if (presetProfile != null) {
+                        profileSnapshot[binding.targetId] = presetProfile
+                        verifiedSnapshot[binding.targetId] = VerifiedCacheEntry(
+                            bindingLookupHmac = entry.row.lookupHmac,
+                            bindingFingerprint = entry.fingerprint,
+                            profile = presetProfile,
+                            customProfileLookupHmac = null,
+                            customProfileFingerprint = null
+                        )
+                    } else {
+                        val customMeta = customProfilesById[binding.profileId]
+                        if (customMeta != null) {
+                            profileSnapshot[binding.targetId] = customMeta.profile
+                            verifiedSnapshot[binding.targetId] = VerifiedCacheEntry(
+                                bindingLookupHmac = entry.row.lookupHmac,
+                                bindingFingerprint = entry.fingerprint,
+                                profile = customMeta.profile,
+                                customProfileLookupHmac = customMeta.lookupHmac,
+                                customProfileFingerprint = customMeta.fingerprint
+                            )
+                        } else {
+                            profileSnapshot[binding.targetId] = PermissionProfile.defaultDeny()
+                        }
+                    }
+                }
+            } finally {
+                for (entry in bindingRows) {
+                    entry.zeroize()
                 }
             }
         } catch (ce: CancellationException) {
@@ -133,33 +235,73 @@ class PermissionProfileManager(
         } catch (_: Exception) {
             return
         }
-        lastKnownProfileByTarget.putAll(snapshot)
+        lastKnownProfileByTarget.putAll(profileSnapshot)
         if (resolutionCacheVersion.get() == version) {
-            warmedAtVersion.set(version)
+            verifiedMetadataByTarget.putAll(verifiedSnapshot)
+            hasWarmedOnce.set(true)
         } else {
-            for ((target, profile) in snapshot) {
+            for ((target, profile) in profileSnapshot) {
                 lastKnownProfileByTarget.remove(target, profile)
             }
         }
     }
 
-    private fun invalidateResolutionCache() {
-        resolutionCacheVersion.incrementAndGet()
-        lastKnownProfileByTarget.clear()
-    }
-
-    private suspend fun resolveProfileFromStore(targetId: String): PermissionProfile {
+    private suspend fun resolveProfileWithMetaFromStore(targetId: String): VerifiedCacheEntry {
         val bindingHmac = store.computeBlindIndex(DOMAIN_TARGET, targetId)
-        val bindingRow = store.findDecryptedByBlindIndex(
+        val bindingEntry = store.findDecryptedWithFingerprintByBlindIndex(
             tableName = EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
             lookupHmac = bindingHmac
-        ) ?: return PermissionProfile.defaultDeny()
+        ) ?: return VerifiedCacheEntry(
+            bindingLookupHmac = bindingHmac,
+            bindingFingerprint = null,
+            profile = PermissionProfile.defaultDeny(),
+            customProfileLookupHmac = null,
+            customProfileFingerprint = null
+        )
 
-        val binding = decodeBindingAndZeroize(bindingRow)
+        val binding = decodeBindingAndZeroize(bindingEntry.row)
         if (binding.targetId != targetId) {
-            return PermissionProfile.defaultDeny()
+            return VerifiedCacheEntry(
+                bindingLookupHmac = bindingHmac,
+                bindingFingerprint = bindingEntry.fingerprint,
+                profile = PermissionProfile.defaultDeny(),
+                customProfileLookupHmac = null,
+                customProfileFingerprint = null
+            )
         }
-        return findProfileById(binding.profileId) ?: PermissionProfile.defaultDeny()
+        val presetProfile = builtInPresets[binding.profileId]
+        if (presetProfile != null) {
+            return VerifiedCacheEntry(
+                bindingLookupHmac = bindingHmac,
+                bindingFingerprint = bindingEntry.fingerprint,
+                profile = presetProfile,
+                customProfileLookupHmac = null,
+                customProfileFingerprint = null
+            )
+        }
+        val customProfile = findCustomProfileWithMetaById(binding.profileId)
+        return if (customProfile != null) {
+            VerifiedCacheEntry(
+                bindingLookupHmac = bindingHmac,
+                bindingFingerprint = bindingEntry.fingerprint,
+                profile = customProfile.profile,
+                customProfileLookupHmac = customProfile.lookupHmac,
+                customProfileFingerprint = customProfile.fingerprint
+            )
+        } else {
+            val missingProfileHmac = if (binding.profileId.isNotBlank() && NULL_CHAR !in binding.profileId) {
+                store.computeBlindIndex(DOMAIN_PROFILE, binding.profileId)
+            } else {
+                null
+            }
+            VerifiedCacheEntry(
+                bindingLookupHmac = bindingHmac,
+                bindingFingerprint = bindingEntry.fingerprint,
+                profile = PermissionProfile.defaultDeny(),
+                customProfileLookupHmac = missingProfileHmac,
+                customProfileFingerprint = null
+            )
+        }
     }
 
     override suspend fun evaluateCapability(
@@ -200,25 +342,14 @@ class PermissionProfileManager(
     }
 
     override suspend fun saveProfile(profile: PermissionProfile) {
-        if (profile.id in PermissionProfile.IMMUTABLE_PRESET_IDS) {
-            throw SecurityException("Built-in preset profile '${profile.id}' is immutable")
-        }
-        if (profile.preset != PermissionProfilePreset.CUSTOM) {
-            throw SecurityException(
-                "Custom persisted profile '${profile.id}' must use PermissionProfilePreset.CUSTOM"
-            )
-        }
-        require(NULL_CHAR !in profile.id) { "profile.id must not contain null characters" }
+        validateCustomProfileForSave(profile)
         policyMutex.withLock {
             val now = clockEpochSec()
-            val persistedProfile = profile.copy(
-                createdAtEpochSec = if (profile.createdAtEpochSec > 0L) profile.createdAtEpochSec else now,
-                updatedAtEpochSec = if (profile.updatedAtEpochSec > 0L) profile.updatedAtEpochSec else now
-            )
+            val persistedProfile = normalizeProfileTimestamps(profile, now)
+            val lookupHmac = store.computeBlindIndex(DOMAIN_PROFILE, persistedProfile.id)
             val encoded = encodeProfile(persistedProfile)
-            SecureMemory.withZeroizedBytes(encoded) { payload ->
-                val lookupHmac = store.computeBlindIndex(DOMAIN_PROFILE, persistedProfile.id)
-                store.upsertEncryptedByBlindIndex(
+            val profileFingerprint = SecureMemory.withZeroizedBytes(encoded) { payload ->
+                store.upsertEncryptedByBlindIndexWithFingerprint(
                     tableName = EncryptedTableSchema.TABLE_PERMISSION_PROFILES,
                     lookupHmac = lookupHmac,
                     plaintext = payload,
@@ -227,20 +358,27 @@ class PermissionProfileManager(
                 )
             }
             lastWrittenProfileById[persistedProfile.id] = persistedProfile
-            invalidateResolutionCache()
+            updateCachedEntriesForSavedProfile(
+                profile = persistedProfile,
+                profileLookupHmac = lookupHmac,
+                profileFingerprint = profileFingerprint
+            )
+            resolutionCacheVersion.incrementAndGet()
         }
     }
 
     override suspend fun assignTargetToProfile(targetId: String, profileId: String) {
-        require(targetId.isNotBlank() && NULL_CHAR !in targetId) {
-            "targetId must be non-blank and must not contain null characters"
-        }
-        require(profileId.isNotBlank() && NULL_CHAR !in profileId) {
-            "profileId must be non-blank and must not contain null characters"
-        }
+        validateTargetId(targetId)
+        validateProfileId(profileId)
         policyMutex.withLock {
-            val targetProfile = findProfileById(profileId)
-                ?: throw IllegalArgumentException("PermissionProfile '$profileId' does not exist")
+            val presetProfile = builtInPresets[profileId]
+            val customMeta = if (presetProfile == null) {
+                findCustomProfileWithMetaById(profileId)
+                    ?: throw IllegalArgumentException("PermissionProfile '$profileId' does not exist")
+            } else {
+                null
+            }
+            val targetProfile = presetProfile ?: customMeta!!.profile
 
             val now = clockEpochSec()
             val binding = TargetBinding(
@@ -248,12 +386,12 @@ class PermissionProfileManager(
                 profileId = targetProfile.id,
                 updatedAtEpochSec = now
             )
+            val bindingHmac = store.computeBlindIndex(DOMAIN_TARGET, targetId)
             val encoded = encodeBinding(binding)
-            SecureMemory.withZeroizedBytes(encoded) { payload ->
-                val lookupHmac = store.computeBlindIndex(DOMAIN_TARGET, targetId)
-                store.upsertEncryptedByBlindIndex(
+            val bindingFingerprint = SecureMemory.withZeroizedBytes(encoded) { payload ->
+                store.upsertEncryptedByBlindIndexWithFingerprint(
                     tableName = EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
-                    lookupHmac = lookupHmac,
+                    lookupHmac = bindingHmac,
                     plaintext = payload,
                     epochSec = now,
                     schemaVersion = BINDING_SCHEMA_VERSION
@@ -263,14 +401,144 @@ class PermissionProfileManager(
             if (targetProfile.id !in PermissionProfile.IMMUTABLE_PRESET_IDS) {
                 lastWrittenProfileById[targetProfile.id] = targetProfile
             }
-            invalidateResolutionCache()
+            lastKnownProfileByTarget[targetId] = targetProfile
+            verifiedMetadataByTarget[targetId] = VerifiedCacheEntry(
+                bindingLookupHmac = bindingHmac,
+                bindingFingerprint = bindingFingerprint,
+                profile = targetProfile,
+                customProfileLookupHmac = customMeta?.lookupHmac,
+                customProfileFingerprint = customMeta?.fingerprint
+            )
+            resolutionCacheVersion.incrementAndGet()
+        }
+    }
+
+    override suspend fun applyBulkUpdate(update: BulkPermissionUpdate) {
+        if (update.profilesToSave.isEmpty() && update.targetAssignments.isEmpty()) {
+            return
+        }
+        for (profile in update.profilesToSave) {
+            validateCustomProfileForSave(profile)
+        }
+        for ((targetId, profileId) in update.targetAssignments) {
+            validateTargetId(targetId)
+            validateProfileId(profileId)
+        }
+        policyMutex.withLock {
+            val now = clockEpochSec()
+            val dedupedProfiles = LinkedHashMap<String, PermissionProfile>(update.profilesToSave.size)
+            for (profile in update.profilesToSave) {
+                dedupedProfiles[profile.id] = normalizeProfileTimestamps(profile, now)
+            }
+
+            // Resolve any pre-existing custom profiles referenced by targetAssignments that are
+            // not being saved in this same batch.
+            val existingCustomById = HashMap<String, DecodedProfileWithMeta>()
+            for (profileId in update.targetAssignments.values) {
+                if (profileId in builtInPresets || profileId in dedupedProfiles || profileId in existingCustomById) {
+                    continue
+                }
+                val found = findCustomProfileWithMetaById(profileId)
+                    ?: throw IllegalArgumentException("PermissionProfile '$profileId' does not exist")
+                existingCustomById[profileId] = found
+            }
+
+            val profileOrder = dedupedProfiles.values.toList()
+            val assignmentOrder = update.targetAssignments.entries.toList()
+            val profileHmacs = ArrayList<String>(profileOrder.size)
+            val assignmentHmacs = ArrayList<String>(assignmentOrder.size)
+            val requests = ArrayList<EncryptedUpsertRequest>(profileOrder.size + assignmentOrder.size)
+
+            val fingerprints = try {
+                for (profile in profileOrder) {
+                    val hmac = store.computeBlindIndex(DOMAIN_PROFILE, profile.id)
+                    profileHmacs.add(hmac)
+                    requests.add(
+                        EncryptedUpsertRequest(
+                            tableName = EncryptedTableSchema.TABLE_PERMISSION_PROFILES,
+                            lookupHmac = hmac,
+                            plaintext = encodeProfile(profile),
+                            epochSec = profile.updatedAtEpochSec,
+                            schemaVersion = PROFILE_SCHEMA_VERSION
+                        )
+                    )
+                }
+                for ((targetId, profileId) in assignmentOrder) {
+                    val hmac = store.computeBlindIndex(DOMAIN_TARGET, targetId)
+                    assignmentHmacs.add(hmac)
+                    requests.add(
+                        EncryptedUpsertRequest(
+                            tableName = EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS,
+                            lookupHmac = hmac,
+                            plaintext = encodeBinding(
+                                TargetBinding(
+                                    targetId = targetId,
+                                    profileId = profileId,
+                                    updatedAtEpochSec = now
+                                )
+                            ),
+                            epochSec = now,
+                            schemaVersion = BINDING_SCHEMA_VERSION
+                        )
+                    )
+                }
+                store.upsertEncryptedBatchByBlindIndex(requests)
+            } finally {
+                for (req in requests) {
+                    req.zeroize()
+                }
+            }
+
+            val savedCustomMetaById = HashMap<String, DecodedProfileWithMeta>(profileOrder.size)
+            for (i in profileOrder.indices) {
+                val profile = profileOrder[i]
+                val profileHmac = profileHmacs[i]
+                val profileFp = fingerprints[i]
+                savedCustomMetaById[profile.id] = DecodedProfileWithMeta(
+                    profile = profile,
+                    lookupHmac = profileHmac,
+                    fingerprint = profileFp
+                )
+                lastWrittenProfileById[profile.id] = profile
+                updateCachedEntriesForSavedProfile(
+                    profile = profile,
+                    profileLookupHmac = profileHmac,
+                    profileFingerprint = profileFp
+                )
+            }
+
+            val assignmentOffset = profileOrder.size
+            for (i in assignmentOrder.indices) {
+                val (targetId, profileId) = assignmentOrder[i]
+                val bindingHmac = assignmentHmacs[i]
+                val bindingFp = fingerprints[assignmentOffset + i]
+                val presetProfile = builtInPresets[profileId]
+                val customMeta = if (presetProfile == null) {
+                    savedCustomMetaById[profileId] ?: existingCustomById.getValue(profileId)
+                } else {
+                    null
+                }
+                val resolvedProfile = presetProfile ?: customMeta!!.profile
+                lastWrittenBindingByTarget[targetId] = resolvedProfile.id
+                if (resolvedProfile.id !in PermissionProfile.IMMUTABLE_PRESET_IDS) {
+                    lastWrittenProfileById[resolvedProfile.id] = resolvedProfile
+                }
+                lastKnownProfileByTarget[targetId] = resolvedProfile
+                verifiedMetadataByTarget[targetId] = VerifiedCacheEntry(
+                    bindingLookupHmac = bindingHmac,
+                    bindingFingerprint = bindingFp,
+                    profile = resolvedProfile,
+                    customProfileLookupHmac = customMeta?.lookupHmac,
+                    customProfileFingerprint = customMeta?.fingerprint
+                )
+            }
+
+            resolutionCacheVersion.incrementAndGet()
         }
     }
 
     override suspend fun deleteProfile(profileId: String) {
-        require(profileId.isNotBlank() && NULL_CHAR !in profileId) {
-            "profileId must be non-blank and must not contain null characters"
-        }
+        validateProfileId(profileId)
         if (profileId in PermissionProfile.IMMUTABLE_PRESET_IDS) {
             throw SecurityException("Built-in preset profile '$profileId' cannot be deleted")
         }
@@ -289,18 +557,20 @@ class PermissionProfileManager(
                     lastWrittenBindingByTarget.replace(entry.key, profileId, PermissionProfile.DEFAULT_DENY_PROFILE_ID)
                 }
             }
-            invalidateResolutionCache()
+            evictCachedEntriesForDeletedProfile(profileId)
+            resolutionCacheVersion.incrementAndGet()
 
             val bindingRows = store.listAllDecrypted(EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS)
-            val affectedRowIds = try {
-                val ids = ArrayList<Long>()
+            val affectedRowIds = ArrayList<Long>()
+            val affectedTargets = ArrayList<String>()
+            try {
                 for (row in bindingRows) {
                     val binding = decodeBindingAndZeroize(row)
                     if (binding.profileId == profileId) {
-                        ids.add(row.rowId)
+                        affectedRowIds.add(row.rowId)
+                        affectedTargets.add(binding.targetId)
                     }
                 }
-                ids
             } finally {
                 for (row in bindingRows) {
                     row.zeroize()
@@ -314,7 +584,12 @@ class PermissionProfileManager(
                     )
                 }
             } finally {
-                invalidateResolutionCache()
+                for (target in affectedTargets) {
+                    verifiedMetadataByTarget.remove(target)
+                    lastKnownProfileByTarget.remove(target)
+                }
+                evictCachedEntriesForDeletedProfile(profileId)
+                resolutionCacheVersion.incrementAndGet()
             }
         }
     }
@@ -328,19 +603,91 @@ class PermissionProfileManager(
         return evaluateCapability(packageName, AtomicCapability.NOTIFICATION_READ).isAllowed
     }
 
-    private suspend fun findProfileById(profileId: String): PermissionProfile? {
+    private suspend fun findCustomProfileWithMetaById(profileId: String): DecodedProfileWithMeta? {
         if (profileId.isBlank() || NULL_CHAR in profileId) return null
-        builtInPresets[profileId]?.let { return it }
+        if (profileId in PermissionProfile.IMMUTABLE_PRESET_IDS) return null
         val profileHmac = store.computeBlindIndex(DOMAIN_PROFILE, profileId)
-        val row = store.findDecryptedByBlindIndex(
+        val entry = store.findDecryptedWithFingerprintByBlindIndex(
             tableName = EncryptedTableSchema.TABLE_PERMISSION_PROFILES,
             lookupHmac = profileHmac
         ) ?: return null
-        val decoded = decodeProfileAndZeroize(row)
+        val decoded = decodeProfileAndZeroize(entry.row)
         return if (decoded.id == profileId && decoded.id !in PermissionProfile.IMMUTABLE_PRESET_IDS) {
-            decoded
+            DecodedProfileWithMeta(
+                profile = decoded,
+                lookupHmac = profileHmac,
+                fingerprint = entry.fingerprint
+            )
         } else {
             null
+        }
+    }
+
+    private fun validateCustomProfileForSave(profile: PermissionProfile) {
+        if (profile.id in PermissionProfile.IMMUTABLE_PRESET_IDS) {
+            throw SecurityException("Built-in preset profile '${profile.id}' is immutable")
+        }
+        if (profile.preset != PermissionProfilePreset.CUSTOM) {
+            throw SecurityException(
+                "Custom persisted profile '${profile.id}' must use PermissionProfilePreset.CUSTOM"
+            )
+        }
+        require(NULL_CHAR !in profile.id) { "profile.id must not contain null characters" }
+    }
+
+    private fun validateTargetId(targetId: String) {
+        require(targetId.isNotBlank() && NULL_CHAR !in targetId) {
+            "targetId must be non-blank and must not contain null characters"
+        }
+    }
+
+    private fun validateProfileId(profileId: String) {
+        require(profileId.isNotBlank() && NULL_CHAR !in profileId) {
+            "profileId must be non-blank and must not contain null characters"
+        }
+    }
+
+    private fun normalizeProfileTimestamps(profile: PermissionProfile, now: Long): PermissionProfile {
+        return profile.copy(
+            createdAtEpochSec = if (profile.createdAtEpochSec > 0L) profile.createdAtEpochSec else now,
+            updatedAtEpochSec = if (profile.updatedAtEpochSec > 0L) profile.updatedAtEpochSec else now
+        )
+    }
+
+    private fun updateCachedEntriesForSavedProfile(
+        profile: PermissionProfile,
+        profileLookupHmac: String,
+        profileFingerprint: RawRowFingerprint
+    ) {
+        for (entry in verifiedMetadataByTarget.entries) {
+            val current = entry.value
+            if (current.profile.id == profile.id) {
+                verifiedMetadataByTarget[entry.key] = current.copy(
+                    profile = profile,
+                    customProfileLookupHmac = profileLookupHmac,
+                    customProfileFingerprint = profileFingerprint
+                )
+                lastKnownProfileByTarget[entry.key] = profile
+            }
+        }
+        for (entry in lastKnownProfileByTarget.entries) {
+            if (entry.value.id == profile.id) {
+                lastKnownProfileByTarget.replace(entry.key, entry.value, profile)
+            }
+        }
+    }
+
+    private fun evictCachedEntriesForDeletedProfile(profileId: String) {
+        for (entry in verifiedMetadataByTarget.entries) {
+            if (entry.value.profile.id == profileId) {
+                verifiedMetadataByTarget.remove(entry.key, entry.value)
+                lastKnownProfileByTarget.remove(entry.key)
+            }
+        }
+        for (entry in lastKnownProfileByTarget.entries) {
+            if (entry.value.id == profileId) {
+                lastKnownProfileByTarget.remove(entry.key, entry.value)
+            }
         }
     }
 
@@ -434,6 +781,20 @@ class PermissionProfileManager(
         val targetId: String,
         val profileId: String,
         val updatedAtEpochSec: Long
+    )
+
+    private data class DecodedProfileWithMeta(
+        val profile: PermissionProfile,
+        val lookupHmac: String,
+        val fingerprint: RawRowFingerprint
+    )
+
+    private data class VerifiedCacheEntry(
+        val bindingLookupHmac: String,
+        val bindingFingerprint: RawRowFingerprint?,
+        val profile: PermissionProfile,
+        val customProfileLookupHmac: String?,
+        val customProfileFingerprint: RawRowFingerprint?
     )
 
     companion object {

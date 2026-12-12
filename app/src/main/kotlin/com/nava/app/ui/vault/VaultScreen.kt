@@ -26,8 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -55,6 +53,7 @@ import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.security.BiometricPromptLabels
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.routines.RoutineConsentCardModel
 import com.nava.app.ui.routines.RoutinesViewModel
 import com.nava.app.ui.settings.SettingsViewModel
@@ -747,7 +746,7 @@ private fun VaultRoutineRow(
 }
 
 @Composable
-private fun NotificationWatchersSection(
+internal fun NotificationWatchersSection(
     watchers: List<NotificationWatcher>,
     bidiFormatter: BidiTextFormatter,
     activeLocale: Locale,
@@ -802,59 +801,33 @@ private fun NotificationWatchersSection(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (showAddForm) {
-                    val fieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.trustNavyTint,
-                        unfocusedBorderColor = colors.borderControl,
-                        focusedTextColor = colors.inkPrimary,
-                        unfocusedTextColor = colors.inkPrimary,
-                        focusedContainerColor = colors.bgPaper,
-                        unfocusedContainerColor = colors.bgPaper
-                    )
-                    OutlinedTextField(
+                    NavaTextField(
                         value = keywordsInput,
                         onValueChange = { keywordsInput = it },
+                        label = stringResource(R.string.watcher_keywords_label),
+                        placeholder = stringResource(R.string.watcher_keywords_placeholder),
                         modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = fieldColors,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.watcher_keywords_placeholder),
-                                color = colors.inkMuted
-                            )
-                        }
+                        containerColor = colors.bgPaper
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
+                        NavaTextField(
                             value = senderInput,
                             onValueChange = { senderInput = it },
+                            label = stringResource(R.string.watcher_sender_label),
+                            placeholder = stringResource(R.string.watcher_sender_placeholder),
                             modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = fieldColors,
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.watcher_sender_placeholder),
-                                    color = colors.inkMuted
-                                )
-                            }
+                            containerColor = colors.bgPaper
                         )
-                        OutlinedTextField(
+                        NavaTextField(
                             value = appInput,
                             onValueChange = { appInput = it },
+                            label = stringResource(R.string.watcher_app_label),
+                            placeholder = stringResource(R.string.watcher_app_placeholder),
                             modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = fieldColors,
-                            placeholder = {
-                                Text(
-                                    text = stringResource(R.string.watcher_app_placeholder),
-                                    color = colors.inkMuted
-                                )
-                            }
+                            containerColor = colors.bgPaper
                         )
                     }
                     Button(

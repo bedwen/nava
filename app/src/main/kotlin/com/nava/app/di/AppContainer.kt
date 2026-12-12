@@ -90,7 +90,9 @@ import com.nava.domain.automation.ReminderSchedulerPort
 import com.nava.domain.automation.ScheduledReminder
 import com.nava.domain.locale.GenericTextNormalizer
 import com.nava.domain.locale.LocaleNormalizerRegistry
+import com.nava.domain.security.CanonicalToolTargetResolver
 import com.nava.domain.security.RuleCapabilityGrant
+import com.nava.domain.security.ToolTargetResolverPort
 import com.nava.domain.tool.NavaTool
 import com.nava.domain.tool.ToolRegistry
 import com.nava.domain.ui.UserMessage
@@ -312,13 +314,21 @@ class AppContainer internal constructor(
         OutboundChannelPolicy()
     }
 
+    val toolTargetResolver: ToolTargetResolverPort by lazy {
+        CanonicalToolTargetResolver(
+            permissionEvaluator = permissionProfileManager,
+            packageResolver = { candidate -> intentGateway.resolveLaunchablePackage(candidate) }
+        )
+    }
+
     val securityFirewall: SecurityFirewall by lazy {
         SecurityFirewall(
             permissionEvaluator = permissionProfileManager,
             ruleGrantManager = ruleCapabilityGrantManager,
             auditLog = auditLogDao,
             outboundPolicy = outboundChannelPolicy,
-            clockMs = clockMs
+            clockMs = clockMs,
+            targetResolver = toolTargetResolver
         )
     }
 
@@ -935,7 +945,9 @@ class AppContainer internal constructor(
             toolRegistry = toolRegistry,
             auditLog = auditLogDao,
             notificationBridge = notificationBridge,
-            scheduler = routineWorkScheduler
+            scheduler = routineWorkScheduler,
+            permissionEvaluator = permissionProfileManager,
+            targetResolver = toolTargetResolver
         )
     }
 
