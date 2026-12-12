@@ -6,13 +6,18 @@ import com.nava.domain.automation.RoutineExecutorPort
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
+import com.nava.domain.security.CanonicalToolTargetResolver
+import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
 import com.nava.domain.security.FirewallDecision
+import com.nava.domain.security.PermissionEvaluatorPort
+import com.nava.domain.security.RuleActionSpec
 import com.nava.domain.security.RuleApprovalState
 import com.nava.domain.security.RuleCapabilityGrant
 import com.nava.domain.security.RuleGrantPort
 import com.nava.domain.security.SecurityFirewallPort
 import com.nava.domain.security.Tainted
+import com.nava.domain.security.ToolTargetResolverPort
 import com.nava.domain.tool.NavaTool
 import com.nava.domain.tool.SlotValueType
 import com.nava.domain.tool.ToolExecutionContext
@@ -28,6 +33,7 @@ import com.nava.feature.automations.common.CompletionNotificationRequest
 import com.nava.feature.automations.common.InteractiveNotificationRequest
 import com.nava.feature.automations.common.ToolTargetIds
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 
 /**
  * Implementation of [RoutineExecutorPort] enforcing compile-time user-approved routine constraints,
@@ -49,7 +55,11 @@ class RoutineExecutor(
     private val toolRegistry: ToolRegistry,
     private val auditLog: AuditLogPort,
     private val notificationBridge: AutomationNotificationBridge,
-    private val scheduler: RoutineWorkScheduler
+    private val scheduler: RoutineWorkScheduler,
+    private val permissionEvaluator: PermissionEvaluatorPort? = null,
+    private val targetResolver: ToolTargetResolverPort = CanonicalToolTargetResolver(
+        permissionEvaluator = permissionEvaluator
+    )
 ) : RoutineExecutorPort {
 
     private val isGloballyPaused = AtomicBoolean(false)
@@ -175,16 +185,104 @@ class RoutineExecutor(
             )
         }
 
-        // Double-check every static action and resolved NavaTool metadata
-        val resolvedTools = ArrayList<Pair<com.nava.domain.security.RuleActionSpec, NavaTool>>(grant.staticActions.size)
+        // Double-check every static action, resolved target permission, and NavaTool metadata
+        val resolvedSteps = ArrayList<Triple<RuleActionSpec, NavaTool, String>>(grant.staticActions.size)
+        var escalateBiometric = false
+        var escalatePrompt = false
+
         for (action in grant.staticActions) {
+            val resolvedTargetId = try {
+                targetResolver.resolveTargetId(action.toolName, action.staticArguments)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }?.takeIf { it.isNotBlank() }
+
+            if (permissionEvaluator != null) {
+                if (resolvedTargetId == null) {
+                    val unknownTarget = CanonicalToolTargetResolver.UNKNOWN_TARGET_ID
+                    auditLog.record(
+                        AuditLogEntry(
+                            timestampEpochMs = nowEpochMs,
+                            toolName = action.toolName,
+                            targetId = unknownTarget,
+                            actionSummary = "Routine $ruleId denied: could not resolve target for tool '${action.toolName}'",
+                            provenance = DataProvenance.SYSTEM,
+                            decision = REASON_PERMISSION_DENIED
+                        )
+                    )
+                    return RoutineExecutionOutcome.Denied(
+                        ruleId = ruleId,
+                        reasonCode = REASON_PERMISSION_DENIED,
+                        message = UserMessage(
+                            key = MessageKey.ERROR_PERMISSION_DENIED,
+                            args = listOf(
+                                MessageArg.Text(unknownTarget),
+                                MessageArg.Text(action.requiredCapability.name)
+                            )
+                        )
+                    )
+                }
+
+                val confirmationLevel = try {
+                    permissionEvaluator.evaluateCapability(
+                        targetId = resolvedTargetId,
+                        capability = action.requiredCapability
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    ConfirmationLevel.DISABLED
+                }
+
+                when (confirmationLevel) {
+                    ConfirmationLevel.DISABLED -> {
+                        auditLog.record(
+                            AuditLogEntry(
+                                timestampEpochMs = nowEpochMs,
+                                toolName = action.toolName,
+                                targetId = resolvedTargetId,
+                                actionSummary = "Routine $ruleId denied: capability ${action.requiredCapability} disabled for target '$resolvedTargetId' (tool '${action.toolName}')",
+                                provenance = DataProvenance.SYSTEM,
+                                decision = REASON_PERMISSION_DENIED
+                            )
+                        )
+                        return RoutineExecutionOutcome.Denied(
+                            ruleId = ruleId,
+                            reasonCode = REASON_PERMISSION_DENIED,
+                            message = UserMessage(
+                                key = MessageKey.ERROR_PERMISSION_DENIED,
+                                args = listOf(
+                                    MessageArg.Text(resolvedTargetId),
+                                    MessageArg.Text(action.requiredCapability.name)
+                                )
+                            )
+                        )
+                    }
+
+                    ConfirmationLevel.BIOMETRIC -> {
+                        escalateBiometric = true
+                    }
+
+                    ConfirmationLevel.PROMPT_CARD -> {
+                        escalatePrompt = true
+                    }
+
+                    ConfirmationLevel.AUTO -> {
+                        // Permitted for unattended execution
+                    }
+                }
+            }
+
+            val stepTargetId = resolvedTargetId ?: ToolTargetIds.ROUTINES
             val tool = toolRegistry.find(action.toolName)
             if (tool == null) {
                 auditLog.record(
                     AuditLogEntry(
                         timestampEpochMs = nowEpochMs,
                         toolName = action.toolName,
-                        targetId = ToolTargetIds.ROUTINES,
+                        targetId = stepTargetId,
                         actionSummary = "Tool ${action.toolName} not registered for routine $ruleId",
                         provenance = DataProvenance.SYSTEM,
                         decision = "TOOL_NOT_FOUND"
@@ -200,28 +298,27 @@ class RoutineExecutor(
                 )
             }
 
-            if (action.requiresInteractiveConfirmation ||
-                action.requiresBiometric ||
-                action.toolName in AutomationToolNames.VAULT_TOOLS ||
+            val stepRequiresBiometric = action.requiresBiometric ||
+                action.toolName in AutomationToolNames.VAULT_TOOLS
+            val stepRequiresInteractive = stepRequiresBiometric ||
+                action.requiresInteractiveConfirmation ||
                 action.requiredCapability == AtomicCapability.MODIFY_DELETE_SEND ||
                 tool.metadata.requiredCapability == AtomicCapability.MODIFY_DELETE_SEND ||
                 !tool.metadata.supportsUnattendedRule
-            ) {
-                return escalateToInteractive(
-                    grant = grant,
-                    requiresBiometric = action.requiresBiometric || action.toolName in AutomationToolNames.VAULT_TOOLS,
-                    nowEpochMs = nowEpochMs,
-                    completedSteps = emptyList()
-                )
+
+            if (stepRequiresBiometric) {
+                escalateBiometric = true
+            } else if (stepRequiresInteractive) {
+                escalatePrompt = true
             }
 
-            if (action.requiredCapability != tool.metadata.requiredCapability) {
+            if (!stepRequiresInteractive && action.requiredCapability != tool.metadata.requiredCapability) {
                 val reasonCode = "CAPABILITY_MISMATCH"
                 auditLog.record(
                     AuditLogEntry(
                         timestampEpochMs = nowEpochMs,
                         toolName = action.toolName,
-                        targetId = ToolTargetIds.ROUTINES,
+                        targetId = stepTargetId,
                         actionSummary = "Security violation: capability mismatch for tool ${action.toolName} in routine $ruleId: spec=${action.requiredCapability}, metadata=${tool.metadata.requiredCapability}",
                         provenance = DataProvenance.SYSTEM,
                         decision = "DENIED"
@@ -236,13 +333,22 @@ class RoutineExecutor(
                     )
                 )
             }
-            resolvedTools.add(action to tool)
+            resolvedSteps.add(Triple(action, tool, stepTargetId))
+        }
+
+        if (escalateBiometric || escalatePrompt) {
+            return escalateToInteractive(
+                grant = grant,
+                requiresBiometric = escalateBiometric,
+                nowEpochMs = nowEpochMs,
+                completedSteps = emptyList()
+            )
         }
 
         // Execute static actions unattended with DataProvenance.SYSTEM
-        val completedSteps = ArrayList<ToolResult.Success>(resolvedTools.size)
-        for ((index, step) in resolvedTools.withIndex()) {
-            val (action, tool) = step
+        val completedSteps = ArrayList<ToolResult.Success>(resolvedSteps.size)
+        for ((index, step) in resolvedSteps.withIndex()) {
+            val (action, tool, stepTargetId) = step
             val arguments = LinkedHashMap<String, Tainted<SlotValueAst>>(action.staticArguments.size)
             for ((argName, argVal) in action.staticArguments) {
                 val field = tool.metadata.fieldByName(argName)
@@ -267,7 +373,7 @@ class RoutineExecutor(
                 requestId = "routine:${grant.ruleId}:$nowEpochMs",
                 capabilityToken = null,
                 ruleGrant = grant,
-                targetId = ToolTargetIds.ROUTINES,
+                targetId = stepTargetId,
                 languageTag = languageTag,
                 issuedAtEpochMs = nowEpochMs,
                 isUnattendedBackground = true
@@ -281,7 +387,7 @@ class RoutineExecutor(
                         AuditLogEntry(
                             timestampEpochMs = nowEpochMs,
                             toolName = action.toolName,
-                            targetId = ToolTargetIds.ROUTINES,
+                            targetId = stepTargetId,
                             actionSummary = "Executed action ${action.toolName} in routine ${grant.ruleId}",
                             provenance = DataProvenance.SYSTEM,
                             decision = "SUCCESS"
@@ -304,7 +410,7 @@ class RoutineExecutor(
                         AuditLogEntry(
                             timestampEpochMs = nowEpochMs,
                             toolName = action.toolName,
-                            targetId = ToolTargetIds.ROUTINES,
+                            targetId = stepTargetId,
                             actionSummary = "Action ${action.toolName} failed in routine ${grant.ruleId}: ${result.errorCode}",
                             provenance = DataProvenance.SYSTEM,
                             decision = result.errorCode
@@ -419,5 +525,6 @@ class RoutineExecutor(
 
     companion object {
         const val REASON_ROUTINES_GLOBALLY_PAUSED: String = "ROUTINES_GLOBALLY_PAUSED"
+        const val REASON_PERMISSION_DENIED: String = "PERMISSION_DENIED"
     }
 }

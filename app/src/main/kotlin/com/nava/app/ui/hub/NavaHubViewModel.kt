@@ -1783,81 +1783,8 @@ class NavaHubViewModel(
         toolName: String,
         rawArgs: Map<String, String>
     ): String {
-        return when (toolName) {
-            AutomationToolNames.DIAL_CALL,
-            AutomationToolNames.PLACE_CALL -> ToolTargetIds.PHONE
-
-            AutomationToolNames.SUMMARIZE_NOTIFICATIONS,
-            AutomationToolNames.CREATE_NOTIFICATION_WATCHER,
-            AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
-            AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
-            AutomationToolNames.DAILY_BRIEFING -> ToolTargetIds.NOTIFICATIONS
-
-            AutomationToolNames.SCHEDULE_REMINDER,
-            AutomationToolNames.CANCEL_REMINDER -> ToolTargetIds.REMINDERS
-
-            AutomationToolNames.REMEMBER_FACT,
-            AutomationToolNames.RECALL_FACTS,
-            AutomationToolNames.FORGET_FACT -> ToolTargetIds.MEMORY
-
-            AutomationToolNames.SET_FLASHLIGHT -> ToolTargetIds.FLASHLIGHT
-            AutomationToolNames.MEDIA_CONTROL -> ToolTargetIds.MEDIA
-            AutomationToolNames.OPEN_SETTINGS_PANEL -> ToolTargetIds.SETTINGS_PANEL
-
-            AutomationToolNames.LAUNCH_APP -> {
-                val candidates = listOf("package_name", "app_name", "target")
-                    .mapNotNull { rawArgs[it]?.trim()?.takeIf { v -> v.isNotEmpty() } }
-                var resolvedPkg: String? = null
-                for (candidate in candidates) {
-                    val resolved = runCatching {
-                        container.intentGateway.resolveLaunchablePackage(candidate)
-                    }.getOrNull()
-                    if (resolved != null) {
-                        resolvedPkg = resolved
-                        break
-                    }
-                }
-                if (resolvedPkg == null) {
-                    resolvedPkg = candidates.firstOrNull()
-                }
-                if (resolvedPkg != null) {
-                    val pkgTargetId = ToolTargetIds.forPackage(resolvedPkg)
-                    val profile = runCatching {
-                        container.manageProfilesUseCase.getProfileForTarget(pkgTargetId)
-                    }.getOrNull()
-                    val allProfiles = runCatching {
-                        container.manageProfilesUseCase.listProfiles()
-                    }.getOrNull().orEmpty()
-                    val defaultDeny = allProfiles.firstOrNull { it.id == PermissionProfile.DEFAULT_DENY_PROFILE_ID }
-                    val isExplicitlyBound = (profile != null && profile.id != PermissionProfile.DEFAULT_DENY_PROFILE_ID) ||
-                        (defaultDeny?.assignedTargets?.contains(pkgTargetId) == true)
-                    if (isExplicitlyBound) {
-                        pkgTargetId
-                    } else {
-                        ToolTargetIds.APP_LAUNCH
-                    }
-                } else {
-                    ToolTargetIds.APP_LAUNCH
-                }
-            }
-
-            AutomationToolNames.SAF_READ,
-            AutomationToolNames.SAF_WRITE,
-            AutomationToolNames.SAF_DELETE -> {
-                val treeUri = (rawArgs["tree_uri"] ?: rawArgs["treeUri"] ?: rawArgs["uri"])?.trim()
-                if (!treeUri.isNullOrEmpty()) {
-                    ToolTargetIds.forSafTree(treeUri)
-                } else {
-                    val stepNeuron = NeuronToolMapper.neuronForToolName(toolName) ?: NeuronNodeId.FILES
-                    NeuronToolMapper.primaryTargetIdForNeuron(stepNeuron)
-                }
-            }
-
-            else -> {
-                val stepNeuron = NeuronToolMapper.neuronForToolName(toolName) ?: NeuronNodeId.ROUTINES
-                NeuronToolMapper.primaryTargetIdForNeuron(stepNeuron)
-            }
-        }
+        return container.toolTargetResolver.resolveTargetId(toolName, rawArgs)
+            ?: com.nava.domain.security.CanonicalToolTargetResolver.UNKNOWN_TARGET_ID
     }
 
     /**
