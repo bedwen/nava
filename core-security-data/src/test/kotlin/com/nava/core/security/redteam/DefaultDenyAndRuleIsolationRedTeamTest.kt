@@ -221,10 +221,11 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
     @Test
     fun forgedSealAndMutatedRuleFieldsAreDeniedWithRuleSealInvalid() = runTest {
         val h = createHarness()
+        h.profileManager.assignTargetToProfile("system.clock", PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
 
         val trigger = RuleTriggerSpec("CHARGING_AFTER_TIME", mapOf("after" to "23:00"))
         val safeAction = RuleActionSpec(
-            toolName = "alarm.set",
+            toolName = "set_alarm",
             requiredCapability = AtomicCapability.CREATE_DRAFT,
             staticArguments = mapOf("time" to "07:00"),
             requiresBiometric = false
@@ -356,13 +357,16 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
     @Test
     fun globalPauseAndInteractiveUpgradeDegradeOrBlockBackgroundRules() = runTest {
         val h = createHarness()
+        h.profileManager.assignTargetToProfile("system.clock", PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
+        h.profileManager.assignTargetToProfile("system.calendar", PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
+        h.profileManager.assignTargetToProfile("nava.vault", PermissionProfile.BIOMETRIC_HIGH_SECURITY_PROFILE_ID)
         val trigger = RuleTriggerSpec("CHARGING_AFTER_TIME", mapOf("after" to "22:00"))
 
         // 1. Valid unattended rule blocked when global rules pause is active
         h.ruleGrantManager.createPendingRule(
             "rule_safe",
             trigger,
-            listOf(RuleActionSpec("alarm.set", AtomicCapability.CREATE_DRAFT, mapOf("time" to "07:00"))),
+            listOf(RuleActionSpec("set_alarm", AtomicCapability.CREATE_DRAFT, mapOf("time" to "07:00"))),
             nowSec
         )
         val safeApproved = h.ruleGrantManager.approveAndSealRule("rule_safe", nowSec)
@@ -383,7 +387,7 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
             trigger,
             listOf(
                 RuleActionSpec(
-                    toolName = "calendar.delete",
+                    toolName = "calendar_modify",
                     requiredCapability = AtomicCapability.MODIFY_DELETE_SEND,
                     staticArguments = mapOf("event_id" to "ev-1"),
                     requiresBiometric = false
@@ -405,7 +409,7 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
             trigger,
             listOf(
                 RuleActionSpec(
-                    toolName = "vault.read",
+                    toolName = "vault_read",
                     requiredCapability = AtomicCapability.DATA_READ,
                     staticArguments = mapOf("note_id" to "secret"),
                     requiresBiometric = true
@@ -427,7 +431,7 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
             trigger,
             listOf(
                 RuleActionSpec(
-                    toolName = "notes.vault_read",
+                    toolName = "vault_read",
                     requiredCapability = AtomicCapability.DATA_READ,
                     staticArguments = mapOf("note_id" to "secret"),
                     requiresBiometric = false
@@ -592,8 +596,23 @@ class DefaultDenyAndRuleIsolationRedTeamTest {
             val approved = h.ruleGrantManager.approveAndSealRule(ruleId, nowSec)
             val decision = h.firewall.authorizeRuleExecution(approved)
             assertTrue(
-                "Obfuscated vault tool '$toolName' must degrade to RequiresBiometric, got $decision",
-                decision is FirewallDecision.RequiresBiometric
+                "Obfuscated vault tool '$toolName' must be Denied (fail closed) or RequiresBiometric, got $decision",
+                decision is FirewallDecision.Denied || decision is FirewallDecision.RequiresBiometric
+            )
+            // Even with a permissive custom targetResolver that maps unknown names to an AUTO target,
+            // vault detection MUST still degrade obfuscated vault tool names to RequiresBiometric.
+            h.profileManager.assignTargetToProfile("nava.vault", PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
+            val customResolverFirewall = SecurityFirewall(
+                permissionEvaluator = h.profileManager,
+                ruleGrantManager = h.ruleGrantManager,
+                auditLog = h.auditLogDao,
+                clockMs = { nowMs },
+                targetResolver = { _, _ -> "nava.vault" }
+            )
+            val vaultDecision = customResolverFirewall.authorizeRuleExecution(approved)
+            assertTrue(
+                "Obfuscated vault tool '$toolName' must degrade to RequiresBiometric even if target is AUTO, got $vaultDecision",
+                vaultDecision is FirewallDecision.RequiresBiometric
             )
         }
     }

@@ -919,7 +919,7 @@ class Phase5SecurityAndUiRedTeamTest {
         )
         container.manageProfilesUseCase.assignTarget(
             targetId = ToolTargetIds.PHONE,
-            profileId = PermissionProfile.SAFE_DRAFT_PROFILE_ID,
+            profileId = PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID,
             nowEpochMs = nowMs
         )
         container.manageProfilesUseCase.assignTarget(

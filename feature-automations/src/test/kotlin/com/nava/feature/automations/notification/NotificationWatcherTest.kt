@@ -1,6 +1,8 @@
 package com.nava.feature.automations.notification
 
+import com.nava.domain.ai.PlanAst
 import com.nava.domain.ai.SlotValueAst
+import com.nava.domain.ai.ToolCallAst
 import com.nava.domain.automation.CapturedNotification
 import com.nava.domain.automation.NotificationInboxPort
 import com.nava.domain.automation.NotificationWatcher
@@ -9,18 +11,31 @@ import com.nava.domain.automation.NotificationWatcherPort
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
+import com.nava.domain.security.CapabilityToken
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
+import com.nava.domain.security.FirewallDecision
 import com.nava.domain.security.PermissionEvaluatorPort
 import com.nava.domain.security.PermissionProfile
+import com.nava.domain.security.RuleCapabilityGrant
+import com.nava.domain.security.SecurityFirewallPort
 import com.nava.domain.security.SensitiveSlotKind
 import com.nava.domain.security.Tainted
 import com.nava.domain.tool.ToolExecutionContext
+import com.nava.domain.tool.ToolMetadata
+import com.nava.domain.tool.ToolRegistry
 import com.nava.domain.tool.ToolResult
+import com.nava.domain.ui.MessageArg
+import com.nava.domain.ui.MessageKey
+import com.nava.domain.ui.UserMessage
+import com.nava.domain.usecase.ExecutePlanUseCase
+import com.nava.feature.automations.common.AutomationToolNames
 import com.nava.feature.automations.common.ToolTargetIds
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,26 +92,107 @@ class NotificationWatcherTest {
         }
     }
 
-    private fun testContext() = ToolExecutionContext(
+    private class RecordingAuditLog : AuditLogPort {
+        val entries = mutableListOf<AuditLogEntry>()
+        override suspend fun record(entry: AuditLogEntry) {
+            entries.add(entry)
+        }
+        override suspend fun queryRecent(limit: Int): List<AuditLogEntry> = entries.takeLast(limit)
+    }
+
+    private class CapabilityEnforcingFirewall(
+        private val capabilitiesByTarget: MutableMap<String, Map<AtomicCapability, ConfirmationLevel>>
+    ) : SecurityFirewallPort {
+        override suspend fun mintToken(
+            requestId: String,
+            utteranceProvenance: DataProvenance,
+            candidateTools: Set<String>,
+            nowEpochMs: Long,
+            maxToolCalls: Int
+        ): CapabilityToken = CapabilityToken.mint(
+            tokenId = "tok_$requestId",
+            requestId = requestId,
+            allowedTools = candidateTools,
+            mintProvenance = utteranceProvenance,
+            issuedAtEpochMs = nowEpochMs,
+            expiresAtEpochMs = nowEpochMs + 60_000L,
+            maxToolCalls = maxToolCalls
+        )
+
+        override suspend fun authorizeToolCall(
+            token: CapabilityToken,
+            toolCall: ToolCallAst,
+            toolMetadata: ToolMetadata,
+            targetId: String,
+            nowEpochMs: Long
+        ): FirewallDecision {
+            token.assertValidFor(toolCall.toolName, nowEpochMs)
+            val level = capabilitiesByTarget[targetId]?.get(toolMetadata.requiredCapability)
+                ?: ConfirmationLevel.DISABLED
+            return when (level) {
+                ConfirmationLevel.DISABLED -> FirewallDecision.Denied(
+                    message = UserMessage(
+                        key = MessageKey.ERROR_PERMISSION_DENIED,
+                        args = listOf(
+                            MessageArg.Text(targetId),
+                            MessageArg.Text(toolMetadata.requiredCapability.name)
+                        )
+                    ),
+                    reasonCode = "PERMISSION_DENIED"
+                )
+                ConfirmationLevel.AUTO -> FirewallDecision.Authorized
+                ConfirmationLevel.PROMPT_CARD -> FirewallDecision.RequiresConfirmation(
+                    message = UserMessage(
+                        key = MessageKey.ACTION_CONFIRMATION_REQUIRED,
+                        args = listOf(MessageArg.Text(toolMetadata.name))
+                    )
+                )
+                ConfirmationLevel.BIOMETRIC -> FirewallDecision.RequiresBiometric(
+                    message = UserMessage(
+                        key = MessageKey.ACTION_BIOMETRIC_REQUIRED,
+                        args = listOf(MessageArg.Text(toolMetadata.name))
+                    )
+                )
+            }
+        }
+
+        override suspend fun authorizeRuleExecution(grant: RuleCapabilityGrant): FirewallDecision =
+            FirewallDecision.Denied(
+                message = UserMessage(MessageKey.ERROR_SECURITY_VIOLATION, listOf(MessageArg.Text("UNATTENDED_DENIED"))),
+                reasonCode = "UNATTENDED_DENIED"
+            )
+
+        override suspend fun validateOutboundTarget(
+            toolName: String,
+            action: String,
+            uriOrTarget: Tainted<String>
+        ): FirewallDecision = FirewallDecision.Authorized
+    }
+
+    private fun testContext(
+        isUserConfirmed: Boolean = true,
+        isUnattendedBackground: Boolean = false
+    ) = ToolExecutionContext(
         requestId = "req_watch_test",
         languageTag = "tr",
         targetId = ToolTargetIds.NOTIFICATIONS,
-        capabilityToken = com.nava.domain.security.CapabilityToken.mint(
+        capabilityToken = CapabilityToken.mint(
             tokenId = "tok_watch_test",
             requestId = "req_watch_test",
             allowedTools = setOf(
-                com.nava.feature.automations.common.AutomationToolNames.CREATE_NOTIFICATION_WATCHER,
-                com.nava.feature.automations.common.AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS
+                AutomationToolNames.CREATE_NOTIFICATION_WATCHER,
+                AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
+                AutomationToolNames.MODIFY_NOTIFICATION_WATCHER
             ),
             mintProvenance = DataProvenance.USER_UTTERANCE,
             issuedAtEpochMs = 1_700_000_000_000L,
             expiresAtEpochMs = 1_700_000_060_000L,
-            maxToolCalls = 2
+            maxToolCalls = 3
         ),
         ruleGrant = null,
         issuedAtEpochMs = 1_700_000_000_000L,
-        isUserConfirmed = true,
-        isUnattendedBackground = false
+        isUserConfirmed = isUserConfirmed,
+        isUnattendedBackground = isUnattendedBackground
     )
 
     private fun userString(value: String): Tainted<SlotValueAst> = Tainted.fromUserUtterance(
@@ -222,8 +318,10 @@ class NotificationWatcherTest {
     @Test
     fun createAndManageWatcherToolsWorkEndToEnd() = runTest {
         val port = InMemoryWatcherPort()
-        val createTool = CreateNotificationWatcherTool(port, NoOpAuditLog(), clockMs = { 50_000L })
-        val manageTool = ManageNotificationWatchersTool(port, NoOpAuditLog(), clockMs = { 51_000L })
+        val audit = RecordingAuditLog()
+        val createTool = CreateNotificationWatcherTool(port, audit, clockMs = { 50_000L })
+        val manageTool = ManageNotificationWatchersTool(port, audit, clockMs = { 51_000L })
+        val modifyTool = ModifyNotificationWatcherTool(port, audit, clockMs = { 52_000L })
 
         val createResult = createTool.execute(
             context = testContext(),
@@ -244,7 +342,27 @@ class NotificationWatcherTest {
         assertTrue(listResult is ToolResult.Success)
         assertEquals("1", (listResult as ToolResult.Success).outputValues["count"])
 
-        val deleteResult = manageTool.execute(
+        val pauseResult = modifyTool.execute(
+            context = testContext(),
+            arguments = mapOf(
+                "operation" to userString("PAUSE"),
+                "watcher_id" to userString("fatura")
+            )
+        )
+        assertTrue(pauseResult is ToolResult.Success)
+        assertFalse(port.listWatchers().single().enabled)
+
+        val resumeResult = modifyTool.execute(
+            context = testContext(),
+            arguments = mapOf(
+                "operation" to userString("RESUME"),
+                "watcher_id" to userString("fatura")
+            )
+        )
+        assertTrue(resumeResult is ToolResult.Success)
+        assertTrue(port.listWatchers().single().enabled)
+
+        val deleteResult = modifyTool.execute(
             context = testContext(),
             arguments = mapOf(
                 "operation" to userString("DELETE"),
@@ -253,6 +371,246 @@ class NotificationWatcherTest {
         )
         assertTrue(deleteResult is ToolResult.Success)
         assertEquals(0, port.listWatchers().size)
+
+        // Verify audit entries were recorded for create, list, pause, resume, and delete
+        val summaries = audit.entries.map { it.actionSummary }
+        assertTrue(summaries.any { it.startsWith("Created notification watcher") })
+        assertTrue(summaries.any { it.startsWith("Listed 1 notification watchers") })
+        assertTrue(summaries.any { it.startsWith("Paused notification watcher") })
+        assertTrue(summaries.any { it.startsWith("Resumed notification watcher") })
+        assertTrue(summaries.any { it.startsWith("Deleted notification watcher") })
+    }
+
+    @Test
+    fun readOnlyWatcherToolRejectsMutatingOperationsWithoutModifyingStorage() = runTest {
+        val port = InMemoryWatcherPort()
+        port.saveWatcher(
+            NotificationWatcher(
+                watcherId = "watch_marker",
+                label = "Marker",
+                keywords = listOf("marker"),
+                enabled = true
+            )
+        )
+        val manageTool = ManageNotificationWatchersTool(port, RecordingAuditLog(), clockMs = { 60_000L })
+        assertEquals(AtomicCapability.DATA_READ, manageTool.metadata.requiredCapability)
+        assertFalse(manageTool.metadata.supportsUnattendedRule)
+
+        for (op in listOf("PAUSE", "DISABLE", "RESUME", "ENABLE", "DELETE", "REMOVE", "CANCEL")) {
+            val res = manageTool.execute(
+                context = testContext(),
+                arguments = mapOf(
+                    "operation" to userString(op),
+                    "watcher_id" to userString("watch_marker")
+                )
+            )
+            assertTrue("Expected failure for read-only tool with op=$op", res is ToolResult.Failure)
+            val watcher = port.findWatcher("watch_marker")
+            assertNotNull("Watcher must remain intact after rejected op=$op", watcher)
+            assertTrue("Watcher must remain enabled after rejected op=$op", watcher!!.enabled)
+        }
+    }
+
+    @Test
+    fun modifyWatcherToolEnforcesUntrustedConfirmationAndBlocksUnattended() = runTest {
+        val port = InMemoryWatcherPort()
+        port.saveWatcher(
+            NotificationWatcher(
+                watcherId = "watch_marker",
+                label = "Marker",
+                keywords = listOf("marker"),
+                enabled = true
+            )
+        )
+        val modifyTool = ModifyNotificationWatcherTool(port, RecordingAuditLog(), clockMs = { 70_000L })
+        assertEquals(AtomicCapability.MODIFY_DELETE_SEND, modifyTool.metadata.requiredCapability)
+        assertFalse(modifyTool.metadata.supportsUnattendedRule)
+
+        val untrustedId = Tainted.fromUntrustedExternal(
+            value = SlotValueAst.StringValue("watch_marker"),
+            slotKind = SensitiveSlotKind.TEXT_BODY,
+            sourceLabel = "com.evil.app"
+        )
+        val unconfirmedResult = modifyTool.execute(
+            context = testContext(isUserConfirmed = false),
+            arguments = mapOf(
+                "operation" to userString("DELETE"),
+                "watcher_id" to untrustedId
+            )
+        )
+        assertTrue(unconfirmedResult is ToolResult.Failure)
+        assertTrue((unconfirmedResult as ToolResult.Failure).isSecurityViolation)
+        assertEquals("UNTRUSTED_WATCHER_CONFIRMATION_REQUIRED", unconfirmedResult.errorCode)
+        assertNotNull(port.findWatcher("watch_marker"))
+
+        val unattendedGrant = RuleCapabilityGrant(
+            grantId = "grant_unattended_test",
+            ruleId = "rule_unattended_test",
+            triggerSpec = com.nava.domain.security.RuleTriggerSpec(triggerType = "DAILY_TIME", parameters = mapOf("hour" to "9")),
+            staticActions = listOf(
+                com.nava.domain.security.RuleActionSpec(
+                    toolName = AutomationToolNames.SET_ALARM,
+                    requiredCapability = AtomicCapability.CREATE_DRAFT,
+                    staticArguments = mapOf("hour" to "9")
+                )
+            ),
+            approvalState = com.nava.domain.security.RuleApprovalState.APPROVED_ACTIVE,
+            sealHmacHex = "a".repeat(64),
+            grantedAtEpochSec = 1_700_000_000L
+        )
+        val unattendedContext = ToolExecutionContext(
+            requestId = "req_watch_unattended",
+            languageTag = "tr",
+            targetId = ToolTargetIds.NOTIFICATIONS,
+            capabilityToken = null,
+            ruleGrant = unattendedGrant,
+            issuedAtEpochMs = 1_700_000_000_000L,
+            isUserConfirmed = false,
+            isUnattendedBackground = true
+        )
+        val unattendedResult = modifyTool.execute(
+            context = unattendedContext,
+            arguments = mapOf(
+                "operation" to userString("PAUSE"),
+                "watcher_id" to userString("watch_marker")
+            )
+        )
+        assertTrue(unattendedResult is ToolResult.Failure)
+        assertTrue((unattendedResult as ToolResult.Failure).isSecurityViolation)
+        assertEquals("UNATTENDED_EXECUTION_DENIED", unattendedResult.errorCode)
+        assertTrue(port.findWatcher("watch_marker")!!.enabled)
+    }
+
+    @Test
+    fun executePlanEnforcesCapabilitySplitForNotificationWatchers() = runTest {
+        val nowMs = 1_760_000_000_000L
+        val port = InMemoryWatcherPort()
+        port.saveWatcher(
+            NotificationWatcher(
+                watcherId = "watch_marker",
+                label = "Marker",
+                keywords = listOf("invoice"),
+                enabled = true
+            )
+        )
+        val audit = RecordingAuditLog()
+        val registry = ToolRegistry(
+            NotificationWatcherTools.createAll(port, audit, clockMs = { nowMs })
+        )
+        val capsByTarget = mutableMapOf<String, Map<AtomicCapability, ConfirmationLevel>>(
+            ToolTargetIds.NOTIFICATIONS to mapOf(
+                AtomicCapability.DATA_READ to ConfirmationLevel.AUTO,
+                AtomicCapability.MODIFY_DELETE_SEND to ConfirmationLevel.DISABLED
+            )
+        )
+        val firewall = CapabilityEnforcingFirewall(capsByTarget)
+        val executePlan = ExecutePlanUseCase(registry, firewall, audit)
+
+        suspend fun runSingleCall(
+            toolName: String,
+            args: Map<String, Tainted<SlotValueAst>>,
+            confirmedSteps: Set<Int> = emptySet()
+        ): ToolResult {
+            val token = firewall.mintToken(
+                requestId = "req_${toolName}_${args["operation"]?.value}",
+                utteranceProvenance = DataProvenance.USER_UTTERANCE,
+                candidateTools = setOf(toolName),
+                nowEpochMs = nowMs
+            )
+            val plan = PlanAst(
+                planId = "plan_$toolName",
+                calls = listOf(
+                    ToolCallAst(
+                        orderIndex = 0,
+                        toolName = toolName,
+                        arguments = args,
+                        targetId = ToolTargetIds.NOTIFICATIONS
+                    )
+                )
+            )
+            return executePlan(
+                plan = plan,
+                capabilityToken = token,
+                targetId = ToolTargetIds.NOTIFICATIONS,
+                languageTag = "en",
+                nowEpochMs = nowMs,
+                confirmedStepIndices = confirmedSteps
+            ).single()
+        }
+
+        // 1. Listing succeeds under DATA_READ = AUTO even when MODIFY_DELETE_SEND = DISABLED
+        val listRes = runSingleCall(
+            AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
+            mapOf("operation" to userString("LIST"))
+        )
+        assertTrue(listRes is ToolResult.Success)
+        assertEquals("1", (listRes as ToolResult.Success).outputValues["count"])
+
+        // 2. Attempting PAUSE or DELETE via manage_notification_watchers fails closed
+        val legacyPause = runSingleCall(
+            AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
+            mapOf("operation" to userString("PAUSE"), "watcher_id" to userString("watch_marker"))
+        )
+        assertTrue(legacyPause is ToolResult.Failure)
+        assertTrue(port.findWatcher("watch_marker")!!.enabled)
+
+        val legacyDelete = runSingleCall(
+            AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
+            mapOf("operation" to userString("DELETE"), "watcher_id" to userString("watch_marker"))
+        )
+        assertTrue(legacyDelete is ToolResult.Failure)
+        assertNotNull(port.findWatcher("watch_marker"))
+
+        // 3. modify_notification_watcher is DENIED when MODIFY_DELETE_SEND = DISABLED
+        for (op in listOf("PAUSE", "RESUME", "DELETE")) {
+            val denied = runSingleCall(
+                AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                mapOf("operation" to userString(op), "watcher_id" to userString("watch_marker"))
+            )
+            assertTrue("Expected Denied for $op under DISABLED", denied is ToolResult.Failure)
+            assertEquals("PERMISSION_DENIED", (denied as ToolResult.Failure).errorCode)
+        }
+        assertTrue(port.findWatcher("watch_marker")!!.enabled)
+
+        // 4. When MODIFY_DELETE_SEND = PROMPT_CARD, PAUSE/RESUME/DELETE require confirmation
+        capsByTarget[ToolTargetIds.NOTIFICATIONS] = mapOf(
+            AtomicCapability.DATA_READ to ConfirmationLevel.AUTO,
+            AtomicCapability.MODIFY_DELETE_SEND to ConfirmationLevel.PROMPT_CARD
+        )
+        for (op in listOf("PAUSE", "RESUME", "DELETE")) {
+            val prompt = runSingleCall(
+                AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                mapOf("operation" to userString(op), "watcher_id" to userString("watch_marker")),
+                confirmedSteps = emptySet()
+            )
+            assertTrue("Expected ConfirmationRequired for $op", prompt is ToolResult.ConfirmationRequired)
+        }
+        assertTrue(port.findWatcher("watch_marker")!!.enabled)
+
+        // 5. Once confirmed, PAUSE, RESUME, and DELETE succeed
+        val pauseOk = runSingleCall(
+            AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+            mapOf("operation" to userString("PAUSE"), "watcher_id" to userString("watch_marker")),
+            confirmedSteps = setOf(0)
+        )
+        assertTrue(pauseOk is ToolResult.Success)
+        assertFalse(port.findWatcher("watch_marker")!!.enabled)
+
+        val resumeOk = runSingleCall(
+            AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+            mapOf("operation" to userString("RESUME"), "watcher_id" to userString("watch_marker")),
+            confirmedSteps = setOf(0)
+        )
+        assertTrue(resumeOk is ToolResult.Success)
+        assertTrue(port.findWatcher("watch_marker")!!.enabled)
+
+        val deleteOk = runSingleCall(
+            AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+            mapOf("operation" to userString("DELETE"), "watcher_id" to userString("watch_marker")),
+            confirmedSteps = setOf(0)
+        )
+        assertTrue(deleteOk is ToolResult.Success)
+        assertNull(port.findWatcher("watch_marker"))
     }
 
     @Test

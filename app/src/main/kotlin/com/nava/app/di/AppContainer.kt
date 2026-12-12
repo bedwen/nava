@@ -90,7 +90,9 @@ import com.nava.domain.automation.ReminderSchedulerPort
 import com.nava.domain.automation.ScheduledReminder
 import com.nava.domain.locale.GenericTextNormalizer
 import com.nava.domain.locale.LocaleNormalizerRegistry
+import com.nava.domain.security.CanonicalToolTargetResolver
 import com.nava.domain.security.RuleCapabilityGrant
+import com.nava.domain.security.ToolTargetResolverPort
 import com.nava.domain.tool.NavaTool
 import com.nava.domain.tool.ToolRegistry
 import com.nava.domain.ui.UserMessage
@@ -312,13 +314,21 @@ class AppContainer internal constructor(
         OutboundChannelPolicy()
     }
 
+    val toolTargetResolver: ToolTargetResolverPort by lazy {
+        CanonicalToolTargetResolver(
+            permissionEvaluator = permissionProfileManager,
+            packageResolver = { candidate -> intentGateway.resolveLaunchablePackage(candidate) }
+        )
+    }
+
     val securityFirewall: SecurityFirewall by lazy {
         SecurityFirewall(
             permissionEvaluator = permissionProfileManager,
             ruleGrantManager = ruleCapabilityGrantManager,
             auditLog = auditLogDao,
             outboundPolicy = outboundChannelPolicy,
-            clockMs = clockMs
+            clockMs = clockMs,
+            targetResolver = toolTargetResolver
         )
     }
 
@@ -766,7 +776,7 @@ class AppContainer internal constructor(
                 add(smsDraftTool)                        // 1: create_sms_draft
                 addAll(callIntentTools)                  // 2: dial_call, place_call
                 add(notificationSummaryTool)             // 1: summarize_notifications
-                addAll(notificationWatcherTools)         // 2: create_notification_watcher, manage_notification_watchers
+                addAll(notificationWatcherTools)         // 3: create_notification_watcher, manage_notification_watchers, modify_notification_watcher
                 add(dailyBriefingTool)                   // 1: daily_briefing
                 addAll(audioDndTool.allTools())          // 2: set_dnd, set_volume
                 add(appLaunchTool)                       // 1: launch_app
@@ -935,7 +945,9 @@ class AppContainer internal constructor(
             toolRegistry = toolRegistry,
             auditLog = auditLogDao,
             notificationBridge = notificationBridge,
-            scheduler = routineWorkScheduler
+            scheduler = routineWorkScheduler,
+            permissionEvaluator = permissionProfileManager,
+            targetResolver = toolTargetResolver
         )
     }
 

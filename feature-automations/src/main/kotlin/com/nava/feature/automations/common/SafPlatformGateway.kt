@@ -7,6 +7,9 @@ import com.nava.domain.security.Gemma4InputSanitizer
 import java.io.ByteArrayOutputStream
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Metadata descriptor for a file or subdirectory inside a user-granted SAF tree URI.
@@ -52,7 +55,7 @@ interface SafPlatformGateway {
         fileName: String,
         mimeType: String,
         content: ByteArray,
-        overwrite: Boolean = true
+        overwrite: Boolean = false
     ): SafGatewayResult<SafDocumentEntry>
 
     suspend fun deleteDocument(
@@ -174,6 +177,8 @@ class AndroidSafPlatformGateway(
     private val context: Context
 ) : SafPlatformGateway {
 
+    private val treeWriteLocks = ConcurrentHashMap<String, Mutex>()
+
     override fun hasPersistedGrant(treeUri: String, requireWrite: Boolean): Boolean {
         val target = treeUri.trim()
         if (target.isEmpty()) return false
@@ -294,50 +299,89 @@ class AndroidSafPlatformGateway(
         if (!SafPlatformGateway.isSafeDocumentName(fileName) || mimeType.isBlank()) {
             return SafGatewayResult.Unavailable("Invalid document name or MIME type")
         }
-        val listing = listDocuments(treeUri)
-        if (listing !is SafGatewayResult.Success) {
-            return when (listing) {
-                is SafGatewayResult.GrantMissing -> listing
-                is SafGatewayResult.NotFound -> listing
-                is SafGatewayResult.Unavailable -> listing
-                is SafGatewayResult.Success -> error("unreachable")
+        val lock = treeWriteLocks.computeIfAbsent(treeUri.trim()) { Mutex() }
+        return lock.withLock {
+            val listing = listDocuments(treeUri)
+            if (listing !is SafGatewayResult.Success) {
+                return@withLock when (listing) {
+                    is SafGatewayResult.GrantMissing -> listing
+                    is SafGatewayResult.NotFound -> listing
+                    is SafGatewayResult.Unavailable -> listing
+                    is SafGatewayResult.Success -> error("unreachable")
+                }
             }
-        }
-        val existing = listing.value.firstOrNull { !it.isDirectory && it.displayName == fileName }
-        if (existing != null && !overwrite) {
-            return SafGatewayResult.Unavailable("Document '$fileName' already exists")
-        }
-        return try {
-            val parsedTree = Uri.parse(treeUri)
-            val targetDocUri: Uri = if (existing != null) {
-                Uri.parse(existing.documentUri)
-            } else {
-                val rootDocId = DocumentsContract.getTreeDocumentId(parsedTree)
-                val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parsedTree, rootDocId)
-                DocumentsContract.createDocument(context.contentResolver, parentDocUri, mimeType, fileName)
-                    ?: return SafGatewayResult.Unavailable("Failed to create SAF document '$fileName'")
+            val existing = listing.value.firstOrNull { it.displayName == fileName }
+            if (existing != null) {
+                if (!overwrite || existing.isDirectory) {
+                    return@withLock SafGatewayResult.Unavailable("Document '$fileName' already exists")
+                }
             }
-            val outputStream = context.contentResolver.openOutputStream(targetDocUri, "wt")
-                ?: return SafGatewayResult.Unavailable("Unable to open SAF document output stream")
-            outputStream.use { out ->
-                out.write(content)
-                out.flush()
-            }
-            SafGatewayResult.Success(
-                SafDocumentEntry(
-                    documentUri = targetDocUri.toString(),
-                    displayName = fileName,
-                    mimeType = mimeType,
-                    isDirectory = false,
-                    sizeBytes = content.size.toLong(),
-                    lastModifiedEpochMs = System.currentTimeMillis()
+            try {
+                val parsedTree = Uri.parse(treeUri)
+                val targetDocUri: Uri = if (existing != null) {
+                    Uri.parse(existing.documentUri)
+                } else {
+                    val rootDocId = DocumentsContract.getTreeDocumentId(parsedTree)
+                    val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parsedTree, rootDocId)
+                    val createdUri = DocumentsContract.createDocument(
+                        context.contentResolver,
+                        parentDocUri,
+                        mimeType,
+                        fileName
+                    ) ?: return@withLock SafGatewayResult.Unavailable("Failed to create SAF document '$fileName'")
+
+                    if (!overwrite) {
+                        // Guard against cross-process concurrent creation races where a SAF
+                        // DocumentsProvider auto-renames a colliding file (e.g. "foo (1).txt").
+                        val actualDisplayName = queryDisplayName(createdUri)
+                        if (actualDisplayName != null && actualDisplayName != fileName) {
+                            runCatching { DocumentsContract.deleteDocument(context.contentResolver, createdUri) }
+                            return@withLock SafGatewayResult.Unavailable("Document '$fileName' already exists")
+                        }
+                    }
+                    createdUri
+                }
+                val streamMode = if (overwrite) "wt" else "w"
+                val outputStream = context.contentResolver.openOutputStream(targetDocUri, streamMode)
+                    ?: return@withLock SafGatewayResult.Unavailable("Unable to open SAF document output stream")
+                outputStream.use { out ->
+                    out.write(content)
+                    out.flush()
+                }
+                SafGatewayResult.Success(
+                    SafDocumentEntry(
+                        documentUri = targetDocUri.toString(),
+                        displayName = fileName,
+                        mimeType = mimeType,
+                        isDirectory = false,
+                        sizeBytes = content.size.toLong(),
+                        lastModifiedEpochMs = System.currentTimeMillis()
+                    )
                 )
-            )
-        } catch (_: SecurityException) {
-            SafGatewayResult.GrantMissing(treeUri)
-        } catch (e: Exception) {
-            SafGatewayResult.Unavailable(e.message ?: "Failed to write SAF document")
+            } catch (_: SecurityException) {
+                SafGatewayResult.GrantMissing(treeUri)
+            } catch (e: Exception) {
+                SafGatewayResult.Unavailable(e.message ?: "Failed to write SAF document")
+            }
         }
+    }
+
+    private fun queryDisplayName(documentUri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(
+                documentUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                    cursor.getString(0)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
     }
 
     override suspend fun deleteDocument(

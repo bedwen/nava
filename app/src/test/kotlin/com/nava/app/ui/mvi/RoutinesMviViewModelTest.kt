@@ -75,6 +75,16 @@ class RoutinesMviViewModelTest {
             profileId = PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID,
             nowEpochMs = nowMs
         )
+        container.manageProfilesUseCase.assignTarget(
+            targetId = ToolTargetIds.CLOCK,
+            profileId = PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID,
+            nowEpochMs = nowMs
+        )
+        container.manageProfilesUseCase.assignTarget(
+            targetId = ToolTargetIds.NOTES,
+            profileId = PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID,
+            nowEpochMs = nowMs
+        )
 
         val vm = RoutinesViewModel(
             container = container,

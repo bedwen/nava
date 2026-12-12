@@ -39,8 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -77,6 +75,7 @@ import com.nava.app.ui.components.NavaRadioRow
 import com.nava.app.ui.components.NavaSegmentOption
 import com.nava.app.ui.components.NavaSegmentedControl
 import com.nava.app.ui.components.NavaSwitchRow
+import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.theme.NavaExtendedColors
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.app.ui.theme.NavaThemeMode
@@ -769,30 +768,14 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
                 )
 
-                OutlinedTextField(
+                NavaTextField(
                     value = state.languageSearchQuery,
                     onValueChange = { viewModel.onLanguageSearchQueryChanged(it) },
+                    label = stringResource(R.string.language_search_label),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.bgLinen,
-                        unfocusedContainerColor = colors.bgLinen,
-                        focusedBorderColor = colors.trustNavyTint.copy(alpha = 0.55f),
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedTextColor = colors.inkPrimary,
-                        unfocusedTextColor = colors.inkPrimary,
-                        cursorColor = colors.trustNavyTint
-                    ),
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.settings_language_title),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.inkMuted
-                        )
-                    }
+                    containerColor = colors.bgLinen
                 )
 
                 HorizontalDivider(thickness = 0.5.dp, color = colors.borderStone)

@@ -3,6 +3,7 @@ package com.nava.domain.usecase
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
+import com.nava.domain.security.BulkPermissionUpdate
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
 import com.nava.domain.security.PermissionEvaluatorPort
@@ -112,6 +113,38 @@ class ManageProfilesUseCase(
                 actionSummary = "Assigned target to profile $profileId",
                 provenance = DataProvenance.USER_UTTERANCE,
                 decision = "TARGET_ASSIGNED"
+            )
+        )
+    }
+
+    /**
+     * Applies a batched set of custom profile saves and target assignments in a single atomic
+     * operation and writes one durable audit record summarizing the bulk action.
+     */
+    suspend fun applyBulkUpdate(
+        update: BulkPermissionUpdate,
+        auditTargetId: String,
+        actionSummary: String,
+        decision: String,
+        nowEpochMs: Long
+    ) {
+        for (profile in update.profilesToSave) {
+            require(profile.id !in PermissionProfile.IMMUTABLE_PRESET_IDS) {
+                "Built-in preset profile '${profile.id}' cannot be modified or overwritten"
+            }
+        }
+        if (update.profilesToSave.isEmpty() && update.targetAssignments.isEmpty()) {
+            return
+        }
+        permissionEvaluator.applyBulkUpdate(update)
+        auditLog.record(
+            AuditLogEntry(
+                timestampEpochMs = nowEpochMs,
+                toolName = "system.permission_profile",
+                targetId = auditTargetId,
+                actionSummary = actionSummary,
+                provenance = DataProvenance.USER_UTTERANCE,
+                decision = decision
             )
         )
     }

@@ -33,8 +33,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -57,6 +55,7 @@ import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.ui.components.NavaIcons
 import com.nava.app.ui.components.NavaRadioRow
+import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.theme.NavaExtendedColors
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.ai.RamTier
@@ -262,27 +261,12 @@ fun OnboardingScreen(
                                 color = colors.inkPrimary
                             )
 
-                            OutlinedTextField(
+                            NavaTextField(
                                 value = state.languageSearchQuery,
                                 onValueChange = { viewModel.onLanguageSearchQueryChanged(it) },
+                                label = stringResource(R.string.language_search_label),
                                 modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = colors.bgLinen,
-                                    unfocusedContainerColor = colors.bgLinen,
-                                    focusedBorderColor = colors.trustNavyTint.copy(alpha = 0.55f),
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedTextColor = colors.inkPrimary,
-                                    unfocusedTextColor = colors.inkPrimary,
-                                    cursorColor = colors.trustNavyTint
-                                ),
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.settings_language_title),
-                                        color = colors.inkMuted
-                                    )
-                                }
+                                containerColor = colors.bgLinen
                             )
                         }
 
@@ -593,14 +577,3 @@ private fun OnboardingGroupCard(
         )
     }
 }
-
-@Composable
-private fun onboardingTextFieldColors(colors: NavaExtendedColors) = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = colors.surfaceCard,
-    unfocusedContainerColor = colors.bgLinen,
-    focusedBorderColor = colors.trustNavyTint,
-    unfocusedBorderColor = colors.borderStone,
-    focusedTextColor = colors.inkPrimary,
-    unfocusedTextColor = colors.inkPrimary,
-    cursorColor = colors.trustNavyTint
-)

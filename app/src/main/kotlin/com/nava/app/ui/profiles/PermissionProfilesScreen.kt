@@ -30,8 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +62,7 @@ import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.ui.components.NavaExpandableHeader
 import com.nava.app.ui.components.NavaSegmentOption
 import com.nava.app.ui.components.NavaSegmentedControl
+import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.components.NavaTogglePill
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.security.AtomicCapability
@@ -541,26 +540,11 @@ fun PermissionProfilesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
+                NavaTextField(
                     value = state.appSearchQuery,
                     onValueChange = { viewModel.onAppSearchQueryChanged(it) },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.trustNavyTint,
-                        unfocusedBorderColor = colors.borderStone,
-                        focusedTextColor = colors.inkPrimary,
-                        unfocusedTextColor = colors.inkPrimary,
-                        focusedContainerColor = colors.surfaceCard,
-                        unfocusedContainerColor = colors.surfaceCard
-                    ),
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.profile_installed_apps_search),
-                            color = colors.inkMuted
-                        )
-                    }
+                    label = stringResource(R.string.profile_installed_apps_search_label),
+                    modifier = Modifier.weight(1f)
                 )
 
                 NavaTogglePill(
@@ -580,7 +564,7 @@ fun PermissionProfilesScreen(
                     uncheckedContainerColor = colors.surfaceCard,
                     checkedBorderColor = colors.trustNavy,
                     uncheckedBorderColor = colors.borderStone,
-                    checkedContentColor = Color.White,
+                    checkedContentColor = colors.onTrustNavy,
                     uncheckedContentColor = colors.inkSecondary,
                     textStyle = MaterialTheme.typography.labelMedium,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
