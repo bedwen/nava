@@ -117,13 +117,30 @@ class ThermalModelLifecycleManager(
         residency(slot).idleUnloadJob?.isActive == true
     }
 
-    fun currentRamTier(): RamTier {
-        val snapshot = hardwareStatusProvider.readSnapshot()
-        return RamTier.fromTotalRamBytes(snapshot.totalRamBytes)
+    internal data class HardwarePolicyState(
+        val ramTier: RamTier,
+        val thermalState: ThermalState,
+        val effectiveIdleUnloadTimeoutSec: Int
+    )
+
+    internal fun evaluateHardwarePolicy(
+        snapshot: DeviceHardwareSnapshot = hardwareStatusProvider.readSnapshot()
+    ): HardwarePolicyState {
+        val ramTier = RamTier.fromTotalRamBytes(snapshot.totalRamBytes)
+        val thermalState = resolveThermalState(snapshot)
+        val effectiveTimeoutSec = if (ramTier == RamTier.TIER_0_LOW_MEMORY || thermalState != ThermalState.NORMAL) {
+            0
+        } else {
+            ramTier.idleUnloadTimeoutSec
+        }
+        return HardwarePolicyState(
+            ramTier = ramTier,
+            thermalState = thermalState,
+            effectiveIdleUnloadTimeoutSec = effectiveTimeoutSec
+        )
     }
 
-    fun currentThermalState(): ThermalState {
-        val snapshot = hardwareStatusProvider.readSnapshot()
+    private fun resolveThermalState(snapshot: DeviceHardwareSnapshot): ThermalState {
         return when {
             snapshot.thermalStatusCode >= THERMAL_STATUS_SEVERE -> ThermalState.SEVERE_OR_HIGHER
             snapshot.thermalStatusCode >= THERMAL_STATUS_MODERATE ||
@@ -131,6 +148,15 @@ class ThermalModelLifecycleManager(
 
             else -> ThermalState.NORMAL
         }
+    }
+
+    fun currentRamTier(): RamTier {
+        val snapshot = hardwareStatusProvider.readSnapshot()
+        return RamTier.fromTotalRamBytes(snapshot.totalRamBytes)
+    }
+
+    fun currentThermalState(): ThermalState {
+        return resolveThermalState(hardwareStatusProvider.readSnapshot())
     }
 
     /** Returns false under [ThermalState.SEVERE_OR_HIGHER] (routes Tiers 1 and 2 only). */
@@ -143,8 +169,9 @@ class ThermalModelLifecycleManager(
      * or [RamTier.TIER_0_LOW_MEMORY].
      */
     fun isThoughtModeAllowed(): Boolean {
-        return currentThermalState() == ThermalState.NORMAL &&
-            currentRamTier() != RamTier.TIER_0_LOW_MEMORY
+        val policy = evaluateHardwarePolicy()
+        return policy.thermalState == ThermalState.NORMAL &&
+            policy.ramTier != RamTier.TIER_0_LOW_MEMORY
     }
 
     /** Returns the active KV-cache context token ceiling for the current RAM tier. */
@@ -157,13 +184,7 @@ class ThermalModelLifecycleManager(
      * thermal/battery state; otherwise returns the RAM tier's idle timeout (`180` seconds).
      */
     fun effectiveIdleUnloadTimeoutSec(): Int {
-        val ramTier = currentRamTier()
-        val thermalState = currentThermalState()
-        return if (ramTier == RamTier.TIER_0_LOW_MEMORY || thermalState != ThermalState.NORMAL) {
-            0
-        } else {
-            ramTier.idleUnloadTimeoutSec
-        }
+        return evaluateHardwarePolicy().effectiveIdleUnloadTimeoutSec
     }
 
     /**
@@ -231,13 +252,13 @@ class ThermalModelLifecycleManager(
             val state = residency(slot)
             cancelIdleTimerLocked(state)
             val expectedGen = state.generation
-            val effectiveTimeoutSec = effectiveIdleUnloadTimeoutSec()
-            val timeoutSec = if (effectiveTimeoutSec > 0) {
-                maxOf(effectiveTimeoutSec, minimumIdleTimeoutSec)
+            val policy = evaluateHardwarePolicy()
+            val timeoutSec = if (policy.effectiveIdleUnloadTimeoutSec > 0) {
+                maxOf(policy.effectiveIdleUnloadTimeoutSec, minimumIdleTimeoutSec)
             } else {
                 0
             }
-            if (timeoutSec <= 0 || currentThermalState() == ThermalState.SEVERE_OR_HIGHER) {
+            if (timeoutSec <= 0 || policy.thermalState == ThermalState.SEVERE_OR_HIGHER) {
                 state.modelLoaded = false
                 state.generation++
                 true

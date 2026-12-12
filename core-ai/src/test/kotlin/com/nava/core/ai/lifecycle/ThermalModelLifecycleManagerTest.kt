@@ -121,4 +121,44 @@ class ThermalModelLifecycleManagerTest {
             // Expected
         }
     }
+
+    @Test
+    fun deduplicatesHardwareSnapshotReadsPerCall() = runTest {
+        val gb = 1024L * 1024L * 1024L
+        var readCount = 0
+        var currentSnapshot = DeviceHardwareSnapshot(
+            8L * gb,
+            ThermalModelLifecycleManager.THERMAL_STATUS_NONE,
+            80
+        )
+        val countingProvider = object : DeviceHardwareStatusProvider {
+            override fun readSnapshot(): DeviceHardwareSnapshot {
+                readCount++
+                return currentSnapshot
+            }
+        }
+        val manager = ThermalModelLifecycleManager(countingProvider, backgroundScope)
+
+        readCount = 0
+        assertEquals(180, manager.effectiveIdleUnloadTimeoutSec())
+        assertEquals(1, readCount)
+
+        readCount = 0
+        assertTrue(manager.isThoughtModeAllowed())
+        assertEquals(1, readCount)
+
+        val profiles = listOf(
+            DeviceHardwareSnapshot(8L * gb, ThermalModelLifecycleManager.THERMAL_STATUS_NONE, 80),
+            DeviceHardwareSnapshot(4L * gb, ThermalModelLifecycleManager.THERMAL_STATUS_NONE, 80),
+            DeviceHardwareSnapshot(8L * gb, ThermalModelLifecycleManager.THERMAL_STATUS_MODERATE, 80),
+            DeviceHardwareSnapshot(8L * gb, ThermalModelLifecycleManager.THERMAL_STATUS_NONE, 10),
+            DeviceHardwareSnapshot(8L * gb, ThermalModelLifecycleManager.THERMAL_STATUS_SEVERE, 80)
+        )
+        for (profile in profiles) {
+            currentSnapshot = profile
+            readCount = 0
+            manager.onTurnCompleted(ModelSlot.EMBEDDING_ENGINE) { }
+            assertEquals("onTurnCompleted must read hardware snapshot once for $profile", 1, readCount)
+        }
+    }
 }

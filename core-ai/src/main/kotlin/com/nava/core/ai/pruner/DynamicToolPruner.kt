@@ -1,5 +1,6 @@
 package com.nava.core.ai.pruner
 
+import com.nava.domain.ai.EmbeddingDocument
 import com.nava.domain.ai.EmbeddingPort
 import com.nava.domain.ai.IntentRequest
 import com.nava.domain.tool.ToolCategory
@@ -139,11 +140,47 @@ class DynamicToolPruner(
             )
         }
 
-        if (embeddingPort == null || !embeddingPort.isEmbeddingModelAvailable()) {
+        if (embeddingPort == null) {
             return pruneWithSignal(request, availableTools, toolHints)
         }
-        val queryEmbedding = embeddingPort.embedQuery(request.rawUtterance)
+
+        val resolvedEmbeddings = HashMap<String, FloatArray>(availableTools.size)
+        val uncachedKeys = ArrayList<String>()
+        val uncachedDocs = ArrayList<EmbeddingDocument>()
+        val queuedUncachedKeys = HashSet<String>()
+
+        for (tool in availableTools) {
+            val key = toolCacheKey(tool)
+            val cached = toolEmbeddingCache[key]
+            if (cached != null) {
+                resolvedEmbeddings[key] = cached
+            } else if (queuedUncachedKeys.add(key)) {
+                uncachedKeys.add(key)
+                uncachedDocs.add(
+                    EmbeddingDocument(
+                        title = tool.name,
+                        text = "${tool.name.replace('_', ' ')}: ${tool.description}"
+                    )
+                )
+            }
+        }
+
+        val batch = embeddingPort.embedBatch(
+            query = request.rawUtterance,
+            documents = uncachedDocs
+        )
+        val queryEmbedding = batch.queryEmbedding
             ?: return pruneWithSignal(request, availableTools, toolHints)
+
+        for (i in uncachedKeys.indices) {
+            val computed = batch.documentEmbeddings.getOrNull(i) ?: continue
+            val key = uncachedKeys[i]
+            if (toolEmbeddingCache.size >= MAX_TOOL_EMBEDDING_CACHE) {
+                toolEmbeddingCache.clear()
+            }
+            toolEmbeddingCache[key] = computed
+            resolvedEmbeddings[key] = computed
+        }
 
         val currentTokens = extractCurrentUtteranceTokens(request)
         val cues = detectStructuralCues(request)
@@ -151,7 +188,7 @@ class DynamicToolPruner(
 
         for (tool in availableTools) {
             var score = scoreTool(tool, currentTokens, cues, toolHints[tool.name].orEmpty())
-            val toolEmbedding = getOrComputeToolEmbedding(tool, embeddingPort)
+            val toolEmbedding = resolvedEmbeddings[toolCacheKey(tool)]
             if (toolEmbedding != null) {
                 val cosine = EmbeddingPort.cosineSimilarity(queryEmbedding, toolEmbedding)
                 if (cosine >= SEMANTIC_BOOST_THRESHOLD) {
@@ -191,20 +228,8 @@ class DynamicToolPruner(
         return PruneResult(tools = emptyList(), hasActionIntent = false)
     }
 
-    private suspend fun getOrComputeToolEmbedding(
-        tool: ToolMetadata,
-        embeddingPort: EmbeddingPort
-    ): FloatArray? {
-        val key = "${tool.name}:${tool.schemaVersion}:${tool.description.hashCode()}"
-        toolEmbeddingCache[key]?.let { return it }
-        val text = "${tool.name.replace('_', ' ')}: ${tool.description}"
-        val computed = embeddingPort.embedDocument(tool.name, text) ?: return null
-        if (toolEmbeddingCache.size >= MAX_TOOL_EMBEDDING_CACHE) {
-            toolEmbeddingCache.clear()
-        }
-        toolEmbeddingCache[key] = computed
-        return computed
-    }
+    private fun toolCacheKey(tool: ToolMetadata): String =
+        "${tool.name}:${tool.schemaVersion}:${tool.description.hashCode()}"
 
     private fun selectDiverseFallback(
         availableTools: List<ToolMetadata>,
