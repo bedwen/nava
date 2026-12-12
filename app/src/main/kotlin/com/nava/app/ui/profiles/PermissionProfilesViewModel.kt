@@ -6,6 +6,7 @@ import com.nava.app.di.AppContainer
 import com.nava.app.di.NeuronToolMapper
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
+import com.nava.domain.security.BulkPermissionUpdate
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.Gemma4InputSanitizer
 import com.nava.domain.security.PermissionProfile
@@ -520,7 +521,7 @@ class PermissionProfilesViewModel(
 
     /**
      * Bulk-applies [capability] = [level] to every app in [packageNames] (used by the Apps tab
-     * quick bulk actions) and performs a single state refresh at the end.
+     * quick bulk actions) in a single batched transaction and performs one state refresh at the end.
      */
     fun applyCapabilityToApps(
         packageNames: List<String>,
@@ -532,23 +533,54 @@ class PermissionProfilesViewModel(
             toggleMutex.withLock {
                 try {
                     val now = clockMs()
-                    var enabledAnyNotif = false
+                    val cleanedTargets = LinkedHashSet<String>(packageNames.size)
                     for (pkg in packageNames) {
                         val cleaned = Gemma4InputSanitizer.sanitize(pkg).trim()
-                        if (cleaned.isEmpty()) continue
-                        applyQuickLevelInternal(
+                        if (cleaned.isNotEmpty()) {
+                            cleanedTargets.add(cleaned)
+                        }
+                    }
+                    if (cleanedTargets.isEmpty()) return@withLock
+
+                    val snapshot = loadCurrentProfileSnapshot()
+                    val workingProfilesById = HashMap(snapshot.profilesById)
+                    val profilesToSaveById = LinkedHashMap<String, PermissionProfile>()
+                    val targetAssignments = LinkedHashMap<String, String>(cleanedTargets.size + 1)
+
+                    for (cleaned in cleanedTargets) {
+                        accumulateQuickLevelMutation(
                             cleanedTarget = cleaned,
                             capabilities = listOf(capability),
                             level = level,
                             now = now,
-                            triggerNotifSync = false
+                            snapshot = snapshot,
+                            workingProfilesById = workingProfilesById,
+                            profilesToSaveById = profilesToSaveById,
+                            targetAssignments = targetAssignments
                         )
-                        if (capability == AtomicCapability.NOTIFICATION_READ && level.isAllowed) {
-                            enabledAnyNotif = true
+                    }
+
+                    val enabledAnyNotif = capability == AtomicCapability.NOTIFICATION_READ && level.isAllowed
+                    if (enabledAnyNotif) {
+                        val currentNotifProfile = snapshot.assignedTargetIndex[ToolTargetIds.NOTIFICATIONS]
+                            ?: snapshot.defaultDeny
+                        if (currentNotifProfile.id == PermissionProfile.DEFAULT_DENY_PROFILE_ID) {
+                            targetAssignments[ToolTargetIds.NOTIFICATIONS] =
+                                PermissionProfile.NOTIFICATION_SUMMARY_PROFILE_ID
                         }
                     }
+
+                    container.manageProfilesUseCase.applyBulkUpdate(
+                        update = BulkPermissionUpdate(
+                            profilesToSave = profilesToSaveById.values.toList(),
+                            targetAssignments = targetAssignments
+                        ),
+                        auditTargetId = "bulk.apps",
+                        actionSummary = "Bulk-updated $capability to $level for ${cleanedTargets.size} apps",
+                        decision = "BULK_APPS_UPDATED",
+                        nowEpochMs = now
+                    )
                     if (enabledAnyNotif) {
-                        ensureSystemNotificationsEnabled(now)
                         NotificationServiceBinding.requestActiveNotificationsResync()
                     }
                     _uiState.update { it.copy(errorMessage = null) }
@@ -561,7 +593,8 @@ class PermissionProfilesViewModel(
     }
 
     /**
-     * Resets all apps in [packageNames] back to Default-Deny (`Strictly Isolated`).
+     * Resets all apps in [packageNames] back to Default-Deny (`Strictly Isolated`) in a single
+     * batched transaction.
      */
     fun resetAppsToDefaultDeny(packageNames: List<String>) {
         if (packageNames.isEmpty()) return
@@ -569,15 +602,22 @@ class PermissionProfilesViewModel(
             toggleMutex.withLock {
                 try {
                     val now = clockMs()
+                    val targetAssignments = LinkedHashMap<String, String>(packageNames.size)
                     for (pkg in packageNames) {
                         val cleaned = Gemma4InputSanitizer.sanitize(pkg).trim()
-                        if (cleaned.isEmpty()) continue
-                        container.manageProfilesUseCase.assignTarget(
-                            targetId = cleaned,
-                            profileId = PermissionProfile.DEFAULT_DENY_PROFILE_ID,
-                            nowEpochMs = now
-                        )
+                        if (cleaned.isNotEmpty()) {
+                            targetAssignments[cleaned] = PermissionProfile.DEFAULT_DENY_PROFILE_ID
+                        }
                     }
+                    if (targetAssignments.isEmpty()) return@withLock
+
+                    container.manageProfilesUseCase.applyBulkUpdate(
+                        update = BulkPermissionUpdate(targetAssignments = targetAssignments),
+                        auditTargetId = "bulk.apps",
+                        actionSummary = "Reset ${targetAssignments.size} apps to Default-Deny",
+                        decision = "BULK_APPS_RESET",
+                        nowEpochMs = now
+                    )
                     _uiState.update { it.copy(errorMessage = null) }
                     refreshProfilesAndTarget(syncSelectedProfileToTarget = true)
                 } catch (e: Exception) {
@@ -589,7 +629,7 @@ class PermissionProfilesViewModel(
 
     /**
      * Applies [level] across the primary capabilities of all core features (excluding Vault,
-     * which stays under explicit user control).
+     * which stays under explicit user control) in a single batched transaction.
      */
     fun applyQuickLevelToAllCoreTargets(level: ConfirmationLevel) {
         val coreTargets = listOf(
@@ -608,23 +648,40 @@ class PermissionProfilesViewModel(
             toggleMutex.withLock {
                 try {
                     val now = clockMs()
-                    for (target in coreTargets) {
-                        if (level == ConfirmationLevel.DISABLED) {
-                            container.manageProfilesUseCase.assignTarget(
-                                targetId = target,
-                                profileId = PermissionProfile.DEFAULT_DENY_PROFILE_ID,
-                                nowEpochMs = now
-                            )
-                        } else {
-                            applyQuickLevelInternal(
+                    val profilesToSaveById = LinkedHashMap<String, PermissionProfile>()
+                    val targetAssignments = LinkedHashMap<String, String>(coreTargets.size)
+
+                    if (level == ConfirmationLevel.DISABLED) {
+                        for (target in coreTargets) {
+                            targetAssignments[target] = PermissionProfile.DEFAULT_DENY_PROFILE_ID
+                        }
+                    } else {
+                        val snapshot = loadCurrentProfileSnapshot()
+                        val workingProfilesById = HashMap(snapshot.profilesById)
+                        for (target in coreTargets) {
+                            accumulateQuickLevelMutation(
                                 cleanedTarget = target,
                                 capabilities = primaryCapabilitiesForTarget(target),
                                 level = level,
                                 now = now,
-                                triggerNotifSync = false
+                                snapshot = snapshot,
+                                workingProfilesById = workingProfilesById,
+                                profilesToSaveById = profilesToSaveById,
+                                targetAssignments = targetAssignments
                             )
                         }
                     }
+
+                    container.manageProfilesUseCase.applyBulkUpdate(
+                        update = BulkPermissionUpdate(
+                            profilesToSave = profilesToSaveById.values.toList(),
+                            targetAssignments = targetAssignments
+                        ),
+                        auditTargetId = "bulk.core_targets",
+                        actionSummary = "Bulk-updated ${coreTargets.size} core targets to $level",
+                        decision = "BULK_CORE_TARGETS_UPDATED",
+                        nowEpochMs = now
+                    )
                     if (level.isAllowed) {
                         NotificationServiceBinding.requestActiveNotificationsResync()
                     }
@@ -635,6 +692,89 @@ class PermissionProfilesViewModel(
                 }
             }
         }
+    }
+
+    private data class ProfileSnapshot(
+        val defaultDeny: PermissionProfile,
+        val profilesById: Map<String, PermissionProfile>,
+        val assignedTargetIndex: Map<String, PermissionProfile>
+    )
+
+    private suspend fun loadCurrentProfileSnapshot(): ProfileSnapshot {
+        val currentProfiles = _uiState.value.profiles.ifEmpty {
+            runCatching { container.manageProfilesUseCase.listProfiles() }.getOrDefault(emptyList())
+        }
+        val defaultDeny = currentProfiles.firstOrNull {
+            it.id == PermissionProfile.DEFAULT_DENY_PROFILE_ID
+        } ?: PermissionProfile.defaultDeny()
+        val profilesById = HashMap<String, PermissionProfile>(currentProfiles.size)
+        val assignedTargetIndex = HashMap<String, PermissionProfile>()
+        for (profile in currentProfiles) {
+            profilesById[profile.id] = profile
+            for (assigned in profile.assignedTargets) {
+                assignedTargetIndex[assigned] = profile
+            }
+        }
+        return ProfileSnapshot(
+            defaultDeny = defaultDeny,
+            profilesById = profilesById,
+            assignedTargetIndex = assignedTargetIndex
+        )
+    }
+
+    private fun accumulateQuickLevelMutation(
+        cleanedTarget: String,
+        capabilities: List<AtomicCapability>,
+        level: ConfirmationLevel,
+        now: Long,
+        snapshot: ProfileSnapshot,
+        workingProfilesById: MutableMap<String, PermissionProfile>,
+        profilesToSaveById: MutableMap<String, PermissionProfile>,
+        targetAssignments: MutableMap<String, String>
+    ) {
+        if (level == ConfirmationLevel.DISABLED && capabilities.size == AtomicCapability.entries.size) {
+            targetAssignments[cleanedTarget] = PermissionProfile.DEFAULT_DENY_PROFILE_ID
+            return
+        }
+        val boundProfile = snapshot.assignedTargetIndex[cleanedTarget] ?: snapshot.defaultDeny
+        val currentTargetProfile = workingProfilesById[boundProfile.id] ?: boundProfile
+
+        val updatedMap = currentTargetProfile.capabilities.toMutableMap()
+        for (cap in capabilities) {
+            val safeLevel = if (level.isValidFor(cap)) {
+                level
+            } else if (level == ConfirmationLevel.AUTO) {
+                ConfirmationLevel.PROMPT_CARD
+            } else {
+                ConfirmationLevel.DISABLED
+            }
+            updatedMap[cap] = safeLevel
+        }
+
+        if (updatedMap.values.none { it.isAllowed }) {
+            targetAssignments[cleanedTarget] = PermissionProfile.DEFAULT_DENY_PROFILE_ID
+            return
+        }
+
+        val isBuiltIn = currentTargetProfile.id in PermissionProfile.IMMUTABLE_PRESET_IDS
+        val targetProfileId = if (isBuiltIn) customTargetProfileId(cleanedTarget) else currentTargetProfile.id
+        val targetProfileName = if (isBuiltIn) {
+            "${currentTargetProfile.name} ($cleanedTarget)"
+        } else {
+            currentTargetProfile.name
+        }
+        val updatedProfile = PermissionProfile(
+            id = targetProfileId,
+            name = targetProfileName,
+            preset = PermissionProfilePreset.CUSTOM,
+            capabilities = updatedMap,
+            assignedTargets = currentTargetProfile.assignedTargets,
+            createdAtEpochSec = currentTargetProfile.createdAtEpochSec,
+            updatedAtEpochSec = now / 1000L
+        )
+        workingProfilesById[targetProfileId] = updatedProfile
+        profilesToSaveById[targetProfileId] = updatedProfile
+        targetAssignments[cleanedTarget] = targetProfileId
     }
 
     private suspend fun applyQuickLevelInternal(
