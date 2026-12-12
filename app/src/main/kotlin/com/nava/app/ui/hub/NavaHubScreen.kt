@@ -231,7 +231,7 @@ fun NavaHubScreen(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) colors.trustNavy else colors.inkSecondary,
+                        color = if (isSelected) colors.accentOnSurface else colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -593,13 +593,13 @@ fun NavaHubScreen(
                     },
                     shape = RoundedCornerShape(20.dp),
                     color = colors.surfaceCard,
-                    border = BorderStroke(1.dp, colors.trustNavy)
+                    border = BorderStroke(1.dp, colors.accentOnSurface)
                 ) {
                     Text(
                         text = stringResource(R.string.hub_structure_voice_note_cta),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.trustNavy,
+                        color = colors.accentOnSurface,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
