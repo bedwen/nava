@@ -115,4 +115,51 @@ class SetCapabilityForTargetTest {
         }
         assertEquals(1, evaluator.profiles.size)
     }
+
+    @Test
+    fun hashCodeCollidingTargetsReceiveDistinctProfileIdsAndIsolatedCapabilities() = runBlocking {
+        val targetA = "saf:content://com.android.externalstorage/tree/Aa"
+        val targetB = "saf:content://com.android.externalstorage/tree/BB"
+        assertEquals(targetA.hashCode(), targetB.hashCode())
+        assertEquals(targetA.length, targetB.length)
+
+        val profileIdA = ManageProfilesUseCase.perTargetProfileId(targetA)
+        val profileIdB = ManageProfilesUseCase.perTargetProfileId(targetB)
+        assertNotEquals(profileIdA, profileIdB)
+        assertTrue(profileIdA.startsWith("custom_target_"))
+        assertTrue(profileIdB.startsWith("custom_target_"))
+        assertEquals(profileIdA, ManageProfilesUseCase.perTargetProfileId(targetA))
+        assertEquals(profileIdB, ManageProfilesUseCase.perTargetProfileId(targetB))
+
+        val evaluator = InMemoryEvaluator()
+        val useCase = ManageProfilesUseCase(evaluator, RecordingAudit())
+
+        useCase.setCapabilityForTarget(targetA, AtomicCapability.DATA_READ, ConfirmationLevel.AUTO, 1_000L)
+        useCase.setCapabilityForTarget(targetB, AtomicCapability.CREATE_DRAFT, ConfirmationLevel.PROMPT_CARD, 2_000L)
+
+        assertEquals(profileIdA, evaluator.assignments[targetA])
+        assertEquals(profileIdB, evaluator.assignments[targetB])
+        assertEquals(ConfirmationLevel.AUTO, evaluator.evaluateCapability(targetA, AtomicCapability.DATA_READ))
+        assertEquals(ConfirmationLevel.DISABLED, evaluator.evaluateCapability(targetA, AtomicCapability.CREATE_DRAFT))
+        assertEquals(ConfirmationLevel.PROMPT_CARD, evaluator.evaluateCapability(targetB, AtomicCapability.CREATE_DRAFT))
+        assertEquals(ConfirmationLevel.DISABLED, evaluator.evaluateCapability(targetB, AtomicCapability.DATA_READ))
+    }
+
+    @Test
+    fun perTargetProfileIdIsDeterministicForEmptyAndNonAsciiUtf8Targets() {
+        val utf8TargetA = "saf:content://docs/\u65E5\u672C\u8A9E/\u30D5\u30A1\u30A4\u30EB"
+        val utf8TargetB = "saf:content://docs/\u65E5\u672C\u8A9E/\u30E1\u30E2"
+        val emptyId = ManageProfilesUseCase.perTargetProfileId("")
+        val utf8A = ManageProfilesUseCase.perTargetProfileId(utf8TargetA)
+        val utf8B = ManageProfilesUseCase.perTargetProfileId(utf8TargetB)
+
+        assertEquals(emptyId, ManageProfilesUseCase.perTargetProfileId(""))
+        assertEquals(utf8A, ManageProfilesUseCase.perTargetProfileId(utf8TargetA))
+        assertNotEquals(utf8A, utf8B)
+
+        val pattern = Regex("^custom_target_[A-Za-z0-9_]{0,32}_[0-9a-f]{32}$")
+        assertTrue("Unexpected empty profile ID format: $emptyId", pattern.matches(emptyId))
+        assertTrue("Unexpected UTF-8 profile ID format: $utf8A", pattern.matches(utf8A))
+        assertTrue("Unexpected UTF-8 profile ID format: $utf8B", pattern.matches(utf8B))
+    }
 }
