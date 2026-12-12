@@ -7,6 +7,7 @@ import com.nava.core.security.crypto.HmacSha256Engine
 import com.nava.core.security.crypto.KeyAliases
 import com.nava.core.security.crypto.KeyUnavailability
 import com.nava.core.security.crypto.SecureMemory
+import java.security.MessageDigest
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import javax.crypto.SecretKey
 import kotlin.concurrent.read
@@ -16,6 +17,54 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/**
+ * Unauthenticated raw row identity and SHA-256 ciphertext digest used to verify in-memory cache
+ * entries against on-disk storage without invoking Android Keystore or AES-GCM decryption.
+ */
+data class RawRowFingerprint(
+    val rowId: Long,
+    val payloadSha256: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is RawRowFingerprint) return false
+        return rowId == other.rowId && MessageDigest.isEqual(payloadSha256, other.payloadSha256)
+    }
+
+    override fun hashCode(): Int {
+        var result = rowId.hashCode()
+        result = 31 * result + payloadSha256.contentHashCode()
+        return result
+    }
+}
+
+/**
+ * Pair of a [DecryptedRow] and the [RawRowFingerprint] of the underlying ciphertext row.
+ */
+data class DecryptedRowWithFingerprint(
+    val row: DecryptedRow,
+    val fingerprint: RawRowFingerprint
+) {
+    fun zeroize() {
+        row.zeroize()
+    }
+}
+
+/**
+ * Single encrypted row upsert request for [EncryptedSqliteStore.upsertEncryptedBatchByBlindIndex].
+ */
+data class EncryptedUpsertRequest(
+    val tableName: String,
+    val lookupHmac: String,
+    val plaintext: ByteArray,
+    val epochSec: Long,
+    val schemaVersion: Int = 1
+) {
+    fun zeroize() {
+        SecureMemory.zeroize(plaintext)
+    }
+}
 
 /**
  * Thread-safe encrypted SQLite store providing column-level `AES-256-GCM` encryption with
@@ -161,7 +210,26 @@ class EncryptedSqliteStore(
         plaintext: ByteArray,
         epochSec: Long,
         schemaVersion: Int = 1
-    ): Long = withContext(dispatcher) {
+    ): Long = upsertEncryptedByBlindIndexWithFingerprint(
+        tableName = tableName,
+        lookupHmac = lookupHmac,
+        plaintext = plaintext,
+        epochSec = epochSec,
+        schemaVersion = schemaVersion
+    ).rowId
+
+    /**
+     * Same as [upsertEncryptedByBlindIndex], returning the resulting [RawRowFingerprint] so
+     * write-through caches can record the committed `rowId` and ciphertext SHA-256 digest without
+     * a second storage lookup.
+     */
+    suspend fun upsertEncryptedByBlindIndexWithFingerprint(
+        tableName: String,
+        lookupHmac: String,
+        plaintext: ByteArray,
+        epochSec: Long,
+        schemaVersion: Int = 1
+    ): RawRowFingerprint = withContext(dispatcher) {
         val validTable = EncryptedTableSchema.validateTableName(tableName)
         require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
         require(schemaVersion > 0) { "schemaVersion must be positive" }
@@ -188,10 +256,95 @@ class EncryptedSqliteStore(
                             payloadBlob = encryptedBlob
                         )
                     )
-                    rowId
+                    RawRowFingerprint(
+                        rowId = rowId,
+                        payloadSha256 = sha256(encryptedBlob)
+                    )
                 }
             }
         }
+    }
+
+    /**
+     * Atomically upserts all [requests] inside a single [EncryptedRowStorage.withTransaction]
+     * call under [writeMutex], acquiring `nava_db_master_key` once for the entire batch and
+     * returning the resulting [RawRowFingerprint] list in request order.
+     */
+    suspend fun upsertEncryptedBatchByBlindIndex(
+        requests: List<EncryptedUpsertRequest>
+    ): List<RawRowFingerprint> = withContext(dispatcher) {
+        if (requests.isEmpty()) return@withContext emptyList()
+        val validated = ArrayList<Pair<String, EncryptedUpsertRequest>>(requests.size)
+        for (req in requests) {
+            val validTable = EncryptedTableSchema.validateTableName(req.tableName)
+            require(req.lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
+            require(req.schemaVersion > 0) { "schemaVersion must be positive" }
+            validated.add(validTable to req)
+        }
+        writeMutex.withLock {
+            val masterKey = keyProvider.getOrCreateDbMasterKey()
+            lifecycleLock.read {
+                storage.withTransaction {
+                    val fingerprints = ArrayList<RawRowFingerprint>(validated.size)
+                    for ((validTable, req) in validated) {
+                        val existing = storage.findByLookupHmac(validTable, req.lookupHmac)
+                        val rowId = existing?.rowId ?: storage.allocateRowId(validTable)
+                        val createdEpochSec = existing?.createdEpochSec ?: req.epochSec
+                        val aad = aesGcmEngine.buildRowAad(
+                            tableName = validTable,
+                            rowId = rowId,
+                            columnName = EncryptedTableSchema.COL_PAYLOAD_BLOB
+                        )
+                        val encryptedBlob = try {
+                            aesGcmEngine.encrypt(masterKey, req.plaintext, aad)
+                        } catch (e: Throwable) {
+                            if (KeyUnavailability.isPermanentKeyLoss(e)) {
+                                invalidateKeyHandleIfSupported(KeyAliases.DB_MASTER_KEY)
+                            }
+                            throw e
+                        }
+                        storage.upsertByLookupHmac(
+                            validTable,
+                            RawEncryptedRow(
+                                rowId = rowId,
+                                lookupHmac = req.lookupHmac,
+                                schemaVersion = req.schemaVersion,
+                                createdEpochSec = createdEpochSec,
+                                updatedEpochSec = req.epochSec,
+                                payloadBlob = encryptedBlob
+                            )
+                        )
+                        fingerprints.add(
+                            RawRowFingerprint(
+                                rowId = rowId,
+                                payloadSha256 = sha256(encryptedBlob)
+                            )
+                        )
+                    }
+                    fingerprints
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns the raw [RawRowFingerprint] (`rowId` + SHA-256 of `payloadBlob`) for the row
+     * matching [lookupHmac] in [tableName], or null if absent. Never invokes [CryptoKeyProvider]
+     * or [AesGcmCryptoEngine].
+     */
+    suspend fun findRawRowFingerprintByBlindIndex(
+        tableName: String,
+        lookupHmac: String
+    ): RawRowFingerprint? = withContext(dispatcher) {
+        val validTable = EncryptedTableSchema.validateTableName(tableName)
+        require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
+        val raw = lifecycleLock.read {
+            storage.findByLookupHmac(validTable, lookupHmac)
+        } ?: return@withContext null
+        RawRowFingerprint(
+            rowId = raw.rowId,
+            payloadSha256 = sha256(raw.payloadBlob)
+        )
     }
 
     /** Looks up and decrypts the row matching [lookupHmac] in [tableName], or returns null. */
@@ -205,6 +358,28 @@ class EncryptedSqliteStore(
             storage.findByLookupHmac(validTable, lookupHmac)
         } ?: return@withContext null
         decryptRow(validTable, raw)
+    }
+
+    /**
+     * Looks up and decrypts the row matching [lookupHmac] in [tableName], returning both the
+     * [DecryptedRow] and its [RawRowFingerprint], or null if absent.
+     */
+    suspend fun findDecryptedWithFingerprintByBlindIndex(
+        tableName: String,
+        lookupHmac: String
+    ): DecryptedRowWithFingerprint? = withContext(dispatcher) {
+        val validTable = EncryptedTableSchema.validateTableName(tableName)
+        require(lookupHmac.isNotBlank()) { "lookupHmac must not be blank" }
+        val raw = lifecycleLock.read {
+            storage.findByLookupHmac(validTable, lookupHmac)
+        } ?: return@withContext null
+        DecryptedRowWithFingerprint(
+            row = decryptRow(validTable, raw),
+            fingerprint = RawRowFingerprint(
+                rowId = raw.rowId,
+                payloadSha256 = sha256(raw.payloadBlob)
+            )
+        )
     }
 
     /** Looks up and decrypts the row matching [rowId] in [tableName], or returns null. */
@@ -227,6 +402,41 @@ class EncryptedSqliteStore(
             storage.listRows(validTable)
         }
         decryptRowsOrZeroize(validTable, rawRows)
+    }
+
+    /**
+     * Lists and decrypts all rows in [tableName] along with each row's [RawRowFingerprint],
+     * zeroizing all already-decrypted rows if any row fails authentication.
+     */
+    suspend fun listAllDecryptedWithFingerprints(
+        tableName: String
+    ): List<DecryptedRowWithFingerprint> = withContext(dispatcher) {
+        val validTable = EncryptedTableSchema.validateTableName(tableName)
+        val rawRows = lifecycleLock.read {
+            storage.listRows(validTable)
+        }
+        if (rawRows.isEmpty()) return@withContext emptyList()
+        val masterKey = keyProvider.getOrCreateDbMasterKey()
+        val result = ArrayList<DecryptedRowWithFingerprint>(rawRows.size)
+        try {
+            for (raw in rawRows) {
+                result.add(
+                    DecryptedRowWithFingerprint(
+                        row = decryptRowWithKey(validTable, raw, masterKey),
+                        fingerprint = RawRowFingerprint(
+                            rowId = raw.rowId,
+                            payloadSha256 = sha256(raw.payloadBlob)
+                        )
+                    )
+                )
+            }
+            result
+        } catch (e: Throwable) {
+            for (entry in result) {
+                entry.zeroize()
+            }
+            throw e
+        }
     }
 
     /**
@@ -377,6 +587,10 @@ class EncryptedSqliteStore(
             }
             throw e
         }
+    }
+
+    private fun sha256(bytes: ByteArray): ByteArray {
+        return MessageDigest.getInstance("SHA-256").digest(bytes)
     }
 
     private fun decryptRow(validTable: String, raw: RawEncryptedRow): DecryptedRow {

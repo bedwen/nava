@@ -94,6 +94,7 @@
     <string name="hub_chip_meeting">Ajouter une réunion depuis les messages</string>
     <string name="hub_chip_alarm_note">Alarme 08:30 et note</string>
     <string name="hub_chip_night_routine">Routine de charge nocturne</string>
+    <string name="hub_command_label">Saisie de commande</string>
     <string name="hub_command_placeholder">Demandez à Nava hors ligne...</string>
     <string name="hub_send_command">Envoyer la commande</string>
     <string name="hub_hud_sleep">Couche : Veille (0 FPS)</string>
@@ -189,6 +190,7 @@
     <string name="settings_tier_0_low_memory_notice">L\'appareil dispose de moins de 6 Go de RAM (Niveau 0). Fonctionnement en mode déterministe à mémoire réduite.</string>
     <string name="settings_e2b_to_e4b_quality_banner">Votre matériel prend en charge Gemma 4 E4B. Importez les poids E4B pour une qualité de raisonnement supérieure.</string>
     <string name="settings_language_title">Langue de l\'assistant</string>
+    <string name="language_search_label">Rechercher des langues</string>
     <string name="settings_theme_title">Thème</string>
     <string name="settings_theme_dark">Sombre</string>
     <string name="settings_theme_light">Clair</string>
@@ -299,6 +301,7 @@
     <string name="profile_policy_label">Politique active</string>
     <string name="profile_apply_all_core_targets">Appliquer le profil à toutes les cibles principales</string>
     <string name="profile_installed_apps_title">Applications installées</string>
+    <string name="profile_installed_apps_search_label">Rechercher des applications installées</string>
     <string name="profile_installed_apps_search">Rechercher des applications installées...</string>
     <string name="profile_installed_apps_empty">Aucune application installée correspondante trouvée</string>
     <string name="perm_banner_post_notifications">L\'autorisation de notification est requise pour publier des rappels et des alertes de briefing.</string>
@@ -399,8 +402,11 @@
     <string name="watcher_section_title">Alertes de Notifications</string>
     <string name="watcher_add_button">Ajouter</string>
     <string name="watcher_save_button">Enregistrer</string>
+    <string name="watcher_keywords_label">Mots-clés</string>
     <string name="watcher_keywords_placeholder">Mots-clés (ex. facture, colis)</string>
+    <string name="watcher_sender_label">Expéditeur</string>
     <string name="watcher_sender_placeholder">Expéditeur (optionnel)</string>
+    <string name="watcher_app_label">App</string>
     <string name="watcher_app_placeholder">App (ex. gmail, sms)</string>
     <string name="watcher_empty_hint">Aucune alerte active. Demandez à Nava de vous prévenir lorsqu\'un e-mail ou message important arrive.</string>
     <string name="audit_tool_watcher_created">Alerte créée</string>
@@ -440,4 +446,6 @@
     <string name="memory_section_title">CE DONT JE ME SOUVIENS</string>
     <string name="memory_section_empty">Rien pour l\'instant. Dites \"souviens-toi que ...\" et Nava le garde chiffré sur cet appareil.</string>
     <string name="memory_forget">Oublier</string>
+    <string name="a11y_state_expanded">Développé</string>
+    <string name="a11y_state_collapsed">Réduit</string>
 </resources>

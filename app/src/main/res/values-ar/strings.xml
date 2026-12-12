@@ -94,6 +94,7 @@
     <string name="hub_chip_meeting">إضافة اجتماع من الرسائل</string>
     <string name="hub_chip_alarm_note">منبه 08:30 وملاحظة</string>
     <string name="hub_chip_night_routine">روتين الشحن الليلي</string>
+    <string name="hub_command_label">إدخال الأمر</string>
     <string name="hub_command_placeholder">اسأل نافا دون اتصال...</string>
     <string name="hub_send_command">إرسال الأمر</string>
     <string name="hub_hud_sleep">الطبقة: سكون (0 FPS)</string>
@@ -189,6 +190,7 @@
     <string name="settings_tier_0_low_memory_notice">يحتوي الجهاز على أقل من 6 غيغابايت من الذاكرة (المستوى 0). يعمل في وضع حتمي منخفض الذاكرة.</string>
     <string name="settings_e2b_to_e4b_quality_banner">يدعم جهازك Gemma 4 E4B. استورد أوزان E4B للحصول على جودة تفكير أعلى.</string>
     <string name="settings_language_title">لغة المساعد</string>
+    <string name="language_search_label">البحث عن اللغات</string>
     <string name="settings_theme_title">المظهر</string>
     <string name="settings_theme_dark">داكن</string>
     <string name="settings_theme_light">فاتح</string>
@@ -299,6 +301,7 @@
     <string name="profile_policy_label">السياسة النشطة</string>
     <string name="profile_apply_all_core_targets">تطبيق الملف التعريفي على جميع الأهداف الأساسية</string>
     <string name="profile_installed_apps_title">التطبيقات المثبتة</string>
+    <string name="profile_installed_apps_search_label">البحث في التطبيقات المثبتة</string>
     <string name="profile_installed_apps_search">البحث في التطبيقات المثبتة...</string>
     <string name="profile_installed_apps_empty">لم يتم العثور على تطبيقات مثبتة مطابقة</string>
     <string name="perm_banner_post_notifications">يلزم إذن الإشعارات لنشر التذكيرات وتنبيهات الموجز.</string>
@@ -399,8 +402,11 @@
     <string name="watcher_section_title">مراقبو الإشعارات</string>
     <string name="watcher_add_button">إضافة مراقب</string>
     <string name="watcher_save_button">حفظ المراقب</string>
+    <string name="watcher_keywords_label">كلمات مفتاحية</string>
     <string name="watcher_keywords_placeholder">كلمات مفتاحية (مثل: فاتورة، طرد)</string>
+    <string name="watcher_sender_label">المرسل</string>
     <string name="watcher_sender_placeholder">المرسل (اختياري)</string>
+    <string name="watcher_app_label">التطبيق</string>
     <string name="watcher_app_placeholder">التطبيق (مثل: gmail، sms)</string>
     <string name="watcher_empty_hint">لا يوجد مراقبون نشطون. اطلب من نافا تنبيهك عند وصول بريد أو رسالة مهمة.</string>
     <string name="audit_tool_watcher_created">تم إنشاء مراقب</string>
@@ -440,4 +446,6 @@
     <string name="memory_section_title">ما أتذكره</string>
     <string name="memory_section_empty">لا شيء بعد. قل \"تذكر أن ...\" وسيحفظه نافا مشفرًا على هذا الجهاز.</string>
     <string name="memory_forget">انسَ</string>
+    <string name="a11y_state_expanded">موسّع</string>
+    <string name="a11y_state_collapsed">مطوي</string>
 </resources>

@@ -30,8 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +49,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +59,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
+import com.nava.app.ui.components.NavaExpandableHeader
+import com.nava.app.ui.components.NavaSegmentOption
+import com.nava.app.ui.components.NavaSegmentedControl
+import com.nava.app.ui.components.NavaTextField
+import com.nava.app.ui.components.NavaTogglePill
 import com.nava.app.ui.theme.NavaThemeExtras
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.ConfirmationLevel
@@ -276,48 +280,32 @@ fun PermissionProfilesScreen(
         }
 
         // 2-Tab Segmented Selector: Features vs Installed Apps
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.bgLinen, RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val appsTabLabel = if (permittedAppsCount > 0) {
-                "${stringResource(R.string.profile_tab_apps)} ($permittedAppsCount)"
-            } else {
-                stringResource(R.string.profile_tab_apps)
-            }
-            listOf(
-                TAB_FEATURES to stringResource(R.string.profile_tab_features),
-                TAB_APPS to appsTabLabel
-            ).forEach { (tabId, label) ->
-                val isTabSelected = selectedTab == tabId
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .background(
-                            color = if (isTabSelected) colors.surfaceCard else Color.Transparent,
-                            shape = RoundedCornerShape(9.dp)
-                        )
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedTab = tabId
-                        }
-                        .padding(vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isTabSelected) colors.accentOnSurface else colors.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+        val appsTabLabel = if (permittedAppsCount > 0) {
+            "${stringResource(R.string.profile_tab_apps)} ($permittedAppsCount)"
+        } else {
+            stringResource(R.string.profile_tab_apps)
         }
+        NavaSegmentedControl(
+            options = listOf(
+                NavaSegmentOption(TAB_FEATURES, stringResource(R.string.profile_tab_features)),
+                NavaSegmentOption(TAB_APPS, appsTabLabel)
+            ),
+            selectedValue = selectedTab,
+            onSelect = { tabId ->
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                selectedTab = tabId
+            },
+            role = Role.Tab,
+            containerColor = colors.bgLinen,
+            containerShape = RoundedCornerShape(12.dp),
+            containerPadding = 4.dp,
+            itemSpacing = 4.dp,
+            itemShape = RoundedCornerShape(9.dp),
+            itemPadding = PaddingValues(vertical = 9.dp),
+            selectedContainerColor = colors.surfaceCard,
+            unselectedContentColor = colors.inkSecondary,
+            textStyle = MaterialTheme.typography.labelLarge
+        )
 
         state.errorMessage?.let { err ->
             Surface(
@@ -486,28 +474,18 @@ fun PermissionProfilesScreen(
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showBulkFeatures = !showBulkFeatures
-                                    },
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.perm_bulk_features_title),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.inkSecondary
-                                )
-                                Text(
-                                    text = if (showBulkFeatures) "-" else "+",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.inkMuted
-                                )
-                            }
+                            NavaExpandableHeader(
+                                title = stringResource(R.string.perm_bulk_features_title),
+                                expanded = showBulkFeatures,
+                                onToggle = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showBulkFeatures = !showBulkFeatures
+                                },
+                                titleStyle = MaterialTheme.typography.labelMedium,
+                                titleFontWeight = FontWeight.SemiBold,
+                                titleColor = colors.inkSecondary,
+                                indicatorColor = colors.inkMuted
+                            )
 
                             if (showBulkFeatures) {
                                 Row(
@@ -562,52 +540,35 @@ fun PermissionProfilesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
+                NavaTextField(
                     value = state.appSearchQuery,
                     onValueChange = { viewModel.onAppSearchQueryChanged(it) },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = colors.trustNavyTint,
-                        unfocusedBorderColor = colors.borderStone,
-                        focusedTextColor = colors.inkPrimary,
-                        unfocusedTextColor = colors.inkPrimary,
-                        focusedContainerColor = colors.surfaceCard,
-                        unfocusedContainerColor = colors.surfaceCard
-                    ),
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.profile_installed_apps_search),
-                            color = colors.inkMuted
-                        )
-                    }
+                    label = stringResource(R.string.profile_installed_apps_search_label),
+                    modifier = Modifier.weight(1f)
                 )
 
-                Surface(
-                    color = if (state.showOnlyPermittedApps) colors.trustNavy else colors.surfaceCard,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (state.showOnlyPermittedApps) colors.trustNavy else colors.borderStone
-                    ),
-                    modifier = Modifier.clickable {
+                NavaTogglePill(
+                    label = if (state.showOnlyPermittedApps) {
+                        stringResource(R.string.profile_filter_permitted)
+                    } else {
+                        stringResource(R.string.profile_filter_all)
+                    },
+                    accessibleLabel = stringResource(R.string.profile_filter_permitted),
+                    checked = state.showOnlyPermittedApps,
+                    onCheckedChange = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.onToggleShowOnlyPermittedApps()
-                    }
-                ) {
-                    Text(
-                        text = if (state.showOnlyPermittedApps) {
-                            stringResource(R.string.profile_filter_permitted)
-                        } else {
-                            stringResource(R.string.profile_filter_all)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (state.showOnlyPermittedApps) Color.White else colors.inkSecondary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)
-                    )
-                }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    checkedContainerColor = colors.trustNavy,
+                    uncheckedContainerColor = colors.surfaceCard,
+                    checkedBorderColor = colors.trustNavy,
+                    uncheckedBorderColor = colors.borderStone,
+                    checkedContentColor = colors.onTrustNavy,
+                    uncheckedContentColor = colors.inkSecondary,
+                    textStyle = MaterialTheme.typography.labelMedium,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)
+                )
             }
 
             val filteredApps = state.filteredInstalledApps
@@ -733,38 +694,26 @@ fun PermissionProfilesScreen(
                                 }
 
                                 // 1-tap inline Notification Read toggle pill
-                                Surface(
-                                    color = if (notifAllowed) {
-                                        colors.verifiedForest.copy(alpha = 0.14f)
-                                    } else {
-                                        colors.bgLinen
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (notifAllowed) {
-                                            colors.verifiedForest.copy(alpha = 0.4f)
-                                        } else {
-                                            colors.borderStone
-                                        }
-                                    ),
-                                    modifier = Modifier.clickable {
+                                NavaTogglePill(
+                                    label = stringResource(R.string.perm_badge_notif),
+                                    checked = notifAllowed,
+                                    onCheckedChange = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.toggleAppQuickCapability(
                                             packageName = app.packageName,
                                             capability = AtomicCapability.NOTIFICATION_READ
                                         )
-                                    }
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.perm_badge_notif),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (notifAllowed) colors.verifiedForest else colors.inkMuted,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    checkedContainerColor = colors.verifiedForest.copy(alpha = 0.14f),
+                                    uncheckedContainerColor = colors.bgLinen,
+                                    checkedBorderColor = colors.verifiedForest.copy(alpha = 0.4f),
+                                    uncheckedBorderColor = colors.borderStone,
+                                    checkedContentColor = colors.verifiedForest,
+                                    uncheckedContentColor = colors.inkMuted,
+                                    textStyle = MaterialTheme.typography.labelSmall,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
+                                )
                             }
 
                             if (index < filteredApps.lastIndex) {
@@ -914,29 +863,19 @@ fun PermissionProfilesScreen(
 
                 // Expandable section for the remaining orthogonal switches (Iron Law 5 full control)
                 if (extraCaps.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showAllFeatureCapabilities = !showAllFeatureCapabilities
-                            }
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.perm_all_capabilities_toggle),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.inkMuted
-                        )
-                        Text(
-                            text = if (showAllFeatureCapabilities) "-" else "+",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.inkMuted
-                        )
-                    }
+                    NavaExpandableHeader(
+                        title = stringResource(R.string.perm_all_capabilities_toggle),
+                        expanded = showAllFeatureCapabilities,
+                        onToggle = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showAllFeatureCapabilities = !showAllFeatureCapabilities
+                        },
+                        titleStyle = MaterialTheme.typography.labelMedium,
+                        titleFontWeight = FontWeight.SemiBold,
+                        titleColor = colors.inkMuted,
+                        indicatorColor = colors.inkMuted,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    )
 
                     if (showAllFeatureCapabilities) {
                         CapabilitySwitchesCard(
@@ -1072,29 +1011,19 @@ fun PermissionProfilesScreen(
                 )
 
                 // Collapsible All 5 Capabilities toggle for the remaining 3 orthogonal switches
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showAllAppCapabilities = !showAllAppCapabilities
-                        }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.perm_all_capabilities_toggle),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.inkMuted
-                    )
-                    Text(
-                        text = if (showAllAppCapabilities) "-" else "+",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = colors.inkMuted
-                    )
-                }
+                NavaExpandableHeader(
+                    title = stringResource(R.string.perm_all_capabilities_toggle),
+                    expanded = showAllAppCapabilities,
+                    onToggle = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showAllAppCapabilities = !showAllAppCapabilities
+                    },
+                    titleStyle = MaterialTheme.typography.labelMedium,
+                    titleFontWeight = FontWeight.SemiBold,
+                    titleColor = colors.inkMuted,
+                    indicatorColor = colors.inkMuted,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                )
 
                 if (showAllAppCapabilities) {
                     CapabilitySwitchesCard(
@@ -1267,52 +1196,36 @@ private fun CapabilitySwitchesCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.inkSecondary
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .background(colors.bgLinen, RoundedCornerShape(10.dp))
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        for (level in orderedLevels) {
-                            val levelSelected = currentLevel == level
-                            val segmentBg = if (levelSelected) {
-                                colors.surfaceCard
-                            } else {
-                                Color.Transparent
+                    NavaSegmentedControl(
+                        options = orderedLevels.map { level ->
+                            val selectedTextColor = when (level) {
+                                ConfirmationLevel.BIOMETRIC -> colors.untrustedAccent
+                                ConfirmationLevel.AUTO -> colors.verifiedForest
+                                else -> colors.inkPrimary
                             }
-                            val segmentTextColor = when {
-                                levelSelected && level == ConfirmationLevel.BIOMETRIC -> colors.untrustedAccent
-                                levelSelected && level == ConfirmationLevel.AUTO -> colors.verifiedForest
-                                levelSelected -> colors.inkPrimary
-                                else -> colors.inkSecondary
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .background(segmentBg, RoundedCornerShape(8.dp))
-                                    .clickable { onSelectLevel(capability, level) }
-                                    .padding(horizontal = 4.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = localizedConfirmationLevelShortTitle(level),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (levelSelected) {
-                                        FontWeight.SemiBold
-                                    } else {
-                                        FontWeight.Normal
-                                    },
-                                    color = segmentTextColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                            NavaSegmentOption(
+                                value = level,
+                                label = localizedConfirmationLevelShortTitle(level),
+                                selectedContentColor = selectedTextColor
+                            )
+                        },
+                        selectedValue = currentLevel,
+                        onSelect = { level -> onSelectLevel(capability, level) },
+                        role = Role.RadioButton,
+                        modifier = Modifier.padding(top = 4.dp),
+                        containerColor = colors.bgLinen,
+                        containerShape = RoundedCornerShape(10.dp),
+                        containerPadding = 3.dp,
+                        itemSpacing = 2.dp,
+                        itemShape = RoundedCornerShape(8.dp),
+                        itemPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
+                        selectedContainerColor = colors.surfaceCard,
+                        selectedContentColor = colors.inkPrimary,
+                        unselectedContentColor = colors.inkSecondary,
+                        textStyle = MaterialTheme.typography.labelSmall,
+                        selectedFontWeight = FontWeight.SemiBold,
+                        unselectedFontWeight = FontWeight.Normal
+                    )
                 }
 
                 if (index < capabilities.lastIndex) {
