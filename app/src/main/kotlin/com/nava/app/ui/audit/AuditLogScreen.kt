@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
+import com.nava.app.ui.components.NavaExpandableHeader
 import com.nava.app.ui.settings.AuditLogFilter
 import com.nava.app.ui.settings.SettingsViewModel
 import com.nava.app.ui.theme.NavaThemeExtras
@@ -355,82 +356,88 @@ private fun AuditLogEntryRow(
     val formattedTime = formatAuditTimeHms(entry.timestampEpochMs)
     val metaLine = "$targetDisplay  \u00B7  $provenanceDisplay"
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        NavaExpandableHeader(
+            expanded = expanded,
+            onToggle = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 expanded = !expanded
-            }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            },
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            showIndicator = false
         ) {
-            Text(
-                text = localizedAuditToolLabel(entry.toolName),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Row(
-                modifier = Modifier.padding(start = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(color = dotColor, shape = CircleShape)
-                )
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = dotColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = localizedAuditToolLabel(entry.toolName),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Row(
+                        modifier = Modifier.padding(start = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .background(color = dotColor, shape = CircleShape)
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = dotColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Text(
+                        text = bidiFormatter.wrapLtrToken(formattedTime, activeLocale),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum"
+                        ),
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.inkMuted,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = metaLine,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.inkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Text(
-                text = bidiFormatter.wrapLtrToken(formattedTime, activeLocale),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFeatureSettings = "tnum"
-                ),
-                fontFamily = FontFamily.Monospace,
-                color = colors.inkMuted,
-                modifier = Modifier.padding(start = 8.dp)
-            )
         }
 
         AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp)
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
                     .background(colors.bgLinen, RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)

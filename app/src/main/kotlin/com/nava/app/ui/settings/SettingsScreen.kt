@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +58,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +69,12 @@ import com.nava.app.R
 import com.nava.app.di.PinnedModelCatalog
 import com.nava.app.di.PinnedModelRole
 import com.nava.app.locale.BidiTextFormatter
+import com.nava.app.ui.components.NavaExpandableHeader
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaRadioRow
+import com.nava.app.ui.components.NavaSegmentOption
+import com.nava.app.ui.components.NavaSegmentedControl
+import com.nava.app.ui.components.NavaSwitchRow
 import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.theme.NavaExtendedColors
 import com.nava.app.ui.theme.NavaThemeExtras
@@ -282,29 +289,19 @@ fun SettingsScreen(
 
                     HorizontalDivider(thickness = 0.5.dp, color = colors.borderStone)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showTechnicalModels = !showTechnicalModels
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.settings_models_technical_toggle),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.trustNavyTint
-                        )
-                        Text(
-                            text = if (showTechnicalModels) "-" else "+",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = colors.inkMuted
-                        )
-                    }
+                    NavaExpandableHeader(
+                        title = stringResource(R.string.settings_models_technical_toggle),
+                        expanded = showTechnicalModels,
+                        onToggle = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showTechnicalModels = !showTechnicalModels
+                        },
+                        titleStyle = MaterialTheme.typography.labelLarge,
+                        titleFontWeight = FontWeight.Medium,
+                        titleColor = colors.trustNavyTint,
+                        indicatorColor = colors.inkMuted,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                    )
 
                     if (showTechnicalModels) {
                         HorizontalDivider(thickness = 0.5.dp, color = colors.borderStone)
@@ -312,67 +309,40 @@ fun SettingsScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.bgLinen)
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                for (spec in (PinnedModelCatalog.ALL_SPECS + PinnedModelCatalog.ADDON_SPECS)) {
-                                    val isSpecSelected = state.targetImportSpec.modelId == spec.modelId
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(
-                                                if (isSpecSelected) {
-                                                    colors.surfaceCard
-                                                } else {
-                                                    Color.Transparent
-                                                }
-                                            )
-                                            .then(
-                                                if (isSpecSelected) {
-                                                    Modifier.border(
-                                                        width = 0.5.dp,
-                                                        color = colors.borderStone,
-                                                        shape = RoundedCornerShape(8.dp)
-                                                    )
-                                                } else {
-                                                    Modifier
-                                                }
-                                            )
-                                            .clickable {
-                                                haptics.performHapticFeedback(
-                                                    HapticFeedbackType.TextHandleMove
-                                                )
-                                                viewModel.selectTargetImportSpec(spec)
-                                            }
-                                            .padding(vertical = 8.dp, horizontal = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = bidiFormatter.wrapLtrToken(spec.modelId, locale),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = if (isSpecSelected) {
-                                                FontWeight.SemiBold
-                                            } else {
-                                                FontWeight.Normal
-                                            },
-                                            color = if (isSpecSelected) {
-                                                colors.inkPrimary
-                                            } else {
-                                                colors.inkSecondary
-                                            },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
+                            val allSpecs = PinnedModelCatalog.ALL_SPECS + PinnedModelCatalog.ADDON_SPECS
+                            NavaSegmentedControl(
+                                options = allSpecs.map { spec ->
+                                    NavaSegmentOption(
+                                        value = spec.modelId,
+                                        label = bidiFormatter.wrapLtrToken(spec.modelId, locale)
+                                    )
+                                },
+                                selectedValue = state.targetImportSpec.modelId,
+                                onSelect = { modelId ->
+                                    val selectedSpec = allSpecs.firstOrNull { it.modelId == modelId }
+                                        ?: return@NavaSegmentedControl
+                                    haptics.performHapticFeedback(
+                                        HapticFeedbackType.TextHandleMove
+                                    )
+                                    viewModel.selectTargetImportSpec(selectedSpec)
+                                },
+                                role = Role.RadioButton,
+                                useFlowLayout = true,
+                                containerColor = colors.bgLinen,
+                                containerShape = RoundedCornerShape(10.dp),
+                                containerPadding = 3.dp,
+                                itemSpacing = 3.dp,
+                                itemShape = RoundedCornerShape(8.dp),
+                                itemPadding = PaddingValues(vertical = 8.dp, horizontal = 8.dp),
+                                selectedContainerColor = colors.surfaceCard,
+                                selectedBorder = BorderStroke(0.5.dp, colors.borderStone),
+                                selectedContentColor = colors.inkPrimary,
+                                unselectedContentColor = colors.inkSecondary,
+                                textStyle = MaterialTheme.typography.labelMedium,
+                                selectedFontWeight = FontWeight.SemiBold,
+                                unselectedFontWeight = FontWeight.Normal,
+                                fontFamily = FontFamily.Monospace
+                            )
 
                             Button(
                                 onClick = { safModelLauncher.launch(arrayOf("*/*")) },
@@ -540,41 +510,38 @@ fun SettingsScreen(
                 border = BorderStroke(1.dp, colors.borderStone),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(
-                        NavaThemeMode.SYSTEM to R.string.settings_theme_system,
-                        NavaThemeMode.LIGHT to R.string.settings_theme_light,
-                        NavaThemeMode.DARK to R.string.settings_theme_dark
-                    ).forEach { (mode, labelRes) ->
-                        val isSelected = themeMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) colors.trustNavy else Color.Transparent)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectThemeMode(mode)
-                                }
-                                .padding(vertical = 10.dp, horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) Color.White else colors.inkSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
+                NavaSegmentedControl(
+                    options = listOf(
+                        NavaSegmentOption(
+                            NavaThemeMode.SYSTEM,
+                            stringResource(R.string.settings_theme_system)
+                        ),
+                        NavaSegmentOption(
+                            NavaThemeMode.LIGHT,
+                            stringResource(R.string.settings_theme_light)
+                        ),
+                        NavaSegmentOption(
+                            NavaThemeMode.DARK,
+                            stringResource(R.string.settings_theme_dark)
+                        )
+                    ),
+                    selectedValue = themeMode,
+                    onSelect = { mode ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectThemeMode(mode)
+                    },
+                    role = Role.RadioButton,
+                    containerColor = Color.Transparent,
+                    containerShape = RoundedCornerShape(14.dp),
+                    containerPadding = 6.dp,
+                    itemSpacing = 4.dp,
+                    itemShape = RoundedCornerShape(10.dp),
+                    itemPadding = PaddingValues(vertical = 10.dp, horizontal = 6.dp),
+                    selectedContainerColor = colors.trustNavy,
+                    selectedContentColor = Color.White,
+                    unselectedContentColor = colors.inkSecondary,
+                    textStyle = MaterialTheme.typography.labelMedium
+                )
             }
         }
 
@@ -817,6 +784,7 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
+                        .selectableGroup()
                 ) {
                     itemsIndexed(
                         items = state.filteredLanguages,
@@ -827,58 +795,21 @@ fun SettingsScreen(
                             ignoreCase = true
                         )
                         val displayName = "${entry.nativeName} (${entry.englishName})"
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    if (isSelected) {
-                                        colors.navIndicator.copy(alpha = 0.55f)
-                                    } else {
-                                        Color.Transparent
-                                    }
+                        NavaRadioRow(
+                            title = bidiFormatter.wrapText(displayName, locale),
+                            subtitle = bidiFormatter.wrapLtrToken(entry.bcp47Tag, locale),
+                            selected = isSelected,
+                            onClick = {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.TextHandleMove
                                 )
-                                .clickable {
-                                    haptics.performHapticFeedback(
-                                        HapticFeedbackType.TextHandleMove
-                                    )
-                                    viewModel.selectLanguage(entry.bcp47Tag)
-                                    viewModel.onLanguageSearchQueryChanged("")
-                                    showLanguagePicker = false
-                                }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = bidiFormatter.wrapText(displayName, locale),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) {
-                                        FontWeight.SemiBold
-                                    } else {
-                                        FontWeight.Normal
-                                    },
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = bidiFormatter.wrapLtrToken(entry.bcp47Tag, locale),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = colors.inkMuted
-                                )
-                            }
-                            SettingsRadioIndicator(
-                                selected = isSelected,
-                                colors = colors
-                            )
-                        }
+                                viewModel.selectLanguage(entry.bcp47Tag)
+                                viewModel.onLanguageSearchQueryChanged("")
+                                showLanguagePicker = false
+                            },
+                            titleMaxLines = 1,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
+                        )
                         if (index < state.filteredLanguages.lastIndex) {
                             HorizontalDivider(
                                 thickness = 0.5.dp,
@@ -909,33 +840,6 @@ private fun SettingsGroupHeader(
         color = colors.inkMuted,
         modifier = Modifier.padding(horizontal = 4.dp)
     )
-}
-
-@Composable
-private fun SettingsRadioIndicator(
-    selected: Boolean,
-    colors: NavaExtendedColors
-) {
-    Box(
-        modifier = Modifier
-            .size(18.dp)
-            .clip(CircleShape)
-            .border(
-                width = if (selected) 2.dp else 1.5.dp,
-                color = if (selected) colors.trustNavyTint else colors.borderControl,
-                shape = CircleShape
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(colors.trustNavyTint)
-            )
-        }
-    }
 }
 
 @Composable
@@ -1047,48 +951,52 @@ private fun ConsumerModelRoleRow(
     toggleChecked: Boolean? = null,
     onToggleChanged: ((Boolean) -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(
+    if (toggleChecked != null && onToggleChanged != null) {
+        NavaSwitchRow(
+            title = title,
+            subtitle = subtitle,
+            checked = toggleChecked,
+            onCheckedChange = onToggleChanged,
+            titleStyle = MaterialTheme.typography.bodyMedium,
+            titleFontWeight = FontWeight.Medium,
+            titleColor = colors.inkPrimary,
+            titleMaxLines = 1,
+            subtitleStyle = MaterialTheme.typography.labelSmall,
+            subtitleColor = colors.inkMuted,
+            subtitleMaxLines = 1,
+            labelEndPadding = 10.dp,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+        )
+    } else {
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = colors.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.inkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (toggleChecked != null && onToggleChanged != null) {
-            Switch(
-                checked = toggleChecked,
-                onCheckedChange = onToggleChanged,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = colors.trustNavy,
-                    uncheckedThumbColor = colors.inkMuted,
-                    uncheckedTrackColor = colors.bgLinen,
-                    uncheckedBorderColor = colors.borderControl
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-            )
-        } else {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Surface(
                 color = if (isReady) {
                     colors.verifiedForest.copy(alpha = 0.12f)

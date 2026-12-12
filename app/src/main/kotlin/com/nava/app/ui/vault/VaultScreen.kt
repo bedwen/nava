@@ -53,6 +53,7 @@ import com.nava.app.R
 import com.nava.app.locale.BidiTextFormatter
 import com.nava.app.security.BiometricPromptLabels
 import com.nava.app.ui.components.NavaIcons
+import com.nava.app.ui.components.NavaSwitchRow
 import com.nava.app.ui.components.NavaTextField
 import com.nava.app.ui.routines.RoutineConsentCardModel
 import com.nava.app.ui.routines.RoutinesViewModel
@@ -357,57 +358,30 @@ fun VaultScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.vault_routine_studio_title),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val isActive = !routinesState.isGlobalPaused
-                                Text(
-                                    text = if (isActive) {
-                                        stringResource(R.string.routine_status_active)
-                                    } else {
-                                        stringResource(R.string.routine_status_paused)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isActive) {
-                                        colors.verifiedForest
-                                    } else {
-                                        colors.untrustedAccent
-                                    }
-                                )
+                        val isActive = !routinesState.isGlobalPaused
+                        NavaSwitchRow(
+                            title = stringResource(R.string.vault_routine_studio_title),
+                            subtitle = if (isActive) {
+                                stringResource(R.string.routine_status_active)
+                            } else {
+                                stringResource(R.string.routine_status_paused)
+                            },
+                            checked = isActive,
+                            onCheckedChange = { checked ->
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                routinesViewModel.setGlobalRulesPaused(!checked)
+                            },
+                            titleStyle = MaterialTheme.typography.titleMedium,
+                            titleFontWeight = FontWeight.SemiBold,
+                            titleMaxLines = 1,
+                            subtitleStyle = MaterialTheme.typography.bodySmall,
+                            subtitleFontWeight = FontWeight.Medium,
+                            subtitleColor = if (isActive) {
+                                colors.verifiedForest
+                            } else {
+                                colors.untrustedAccent
                             }
-
-                            Switch(
-                                checked = !routinesState.isGlobalPaused,
-                                onCheckedChange = { checked ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    routinesViewModel.setGlobalRulesPaused(!checked)
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = colors.trustNavy,
-                                    uncheckedThumbColor = colors.inkMuted,
-                                    uncheckedTrackColor = colors.bgLinen,
-                                    uncheckedBorderColor = colors.borderControl
-                                )
-                            )
-                        }
+                        )
 
                         // 3-step vertical timeline preview (borderless inset)
                         Column(
@@ -871,57 +845,32 @@ internal fun NotificationWatchersSection(
                             if (!watcher.packageFilter.isNullOrBlank()) add(watcher.packageFilter!!)
                         }.joinToString(" / ")
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = bidiFormatter.wrapText(watcher.label, activeLocale),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (criteriaText.isNotBlank()) {
+                        NavaSwitchRow(
+                            title = bidiFormatter.wrapText(watcher.label, activeLocale),
+                            subtitle = criteriaText.takeIf { it.isNotBlank() }
+                                ?.let { bidiFormatter.wrapText(it, activeLocale) },
+                            checked = watcher.enabled,
+                            onCheckedChange = { onToggleWatcher(watcher.watcherId, it) },
+                            titleStyle = MaterialTheme.typography.bodyMedium,
+                            titleFontWeight = FontWeight.SemiBold,
+                            titleMaxLines = 1,
+                            subtitleStyle = MaterialTheme.typography.labelSmall,
+                            subtitleColor = colors.inkMuted,
+                            subtitleMaxLines = 1,
+                            labelEndPadding = 8.dp,
+                            trailingAction = {
+                                TextButton(
+                                    onClick = { onDeleteWatcher(watcher.watcherId) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
                                     Text(
-                                        text = bidiFormatter.wrapText(criteriaText, activeLocale),
+                                        text = stringResource(R.string.vault_delete_model),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.inkMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = colors.alertCrimson
                                     )
                                 }
                             }
-                            Switch(
-                                checked = watcher.enabled,
-                                onCheckedChange = { onToggleWatcher(watcher.watcherId, it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = colors.trustNavy,
-                                    uncheckedThumbColor = colors.inkMuted,
-                                    uncheckedTrackColor = colors.bgLinen,
-                                    uncheckedBorderColor = colors.borderControl
-                                )
-                            )
-                            TextButton(
-                                onClick = { onDeleteWatcher(watcher.watcherId) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.vault_delete_model),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.alertCrimson
-                                )
-                            }
-                        }
+                        )
 
                         if (index < watchers.lastIndex) {
                             HorizontalDivider(
@@ -966,41 +915,16 @@ private fun MorningBriefingSection(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.briefing_toggle_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.inkPrimary
-                        )
-                        Text(
-                            text = stringResource(R.string.briefing_toggle_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inkSecondary
-                        )
-                    }
-                    Switch(
-                        checked = config.enabled,
-                        onCheckedChange = onToggleEnabled,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = colors.trustNavy,
-                            uncheckedThumbColor = colors.inkMuted,
-                            uncheckedTrackColor = colors.bgLinen,
-                            uncheckedBorderColor = colors.borderControl
-                        )
-                    )
-                }
+                NavaSwitchRow(
+                    title = stringResource(R.string.briefing_toggle_title),
+                    subtitle = stringResource(R.string.briefing_toggle_subtitle),
+                    checked = config.enabled,
+                    onCheckedChange = onToggleEnabled,
+                    titleStyle = MaterialTheme.typography.titleMedium,
+                    titleFontWeight = FontWeight.SemiBold,
+                    subtitleStyle = MaterialTheme.typography.bodySmall,
+                    subtitleColor = colors.inkSecondary
+                )
 
                 if (config.enabled) {
                     HorizontalDivider(color = colors.borderStone, thickness = 1.dp)
@@ -1072,41 +996,16 @@ private fun MorningBriefingSection(
 
                     HorizontalDivider(color = colors.borderStone, thickness = 1.dp)
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.briefing_ai_summary_title),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.inkPrimary
-                            )
-                            Text(
-                                text = stringResource(R.string.briefing_ai_summary_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.inkSecondary
-                            )
-                        }
-                        Switch(
-                            checked = config.aiSummaryEnabled,
-                            onCheckedChange = onToggleAiSummary,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = colors.trustNavy,
-                                uncheckedThumbColor = colors.inkMuted,
-                                uncheckedTrackColor = colors.bgLinen,
-                                uncheckedBorderColor = colors.borderControl
-                            )
-                        )
-                    }
+                    NavaSwitchRow(
+                        title = stringResource(R.string.briefing_ai_summary_title),
+                        subtitle = stringResource(R.string.briefing_ai_summary_subtitle),
+                        checked = config.aiSummaryEnabled,
+                        onCheckedChange = onToggleAiSummary,
+                        titleStyle = MaterialTheme.typography.bodyMedium,
+                        titleFontWeight = FontWeight.Medium,
+                        subtitleStyle = MaterialTheme.typography.bodySmall,
+                        subtitleColor = colors.inkSecondary
+                    )
                 }
             }
         }
@@ -1120,28 +1019,13 @@ private fun BriefingSourceRow(
     colors: NavaExtendedColors,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.inkPrimary
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = colors.trustNavy,
-                uncheckedThumbColor = colors.inkMuted,
-                uncheckedTrackColor = colors.bgLinen,
-                uncheckedBorderColor = colors.borderControl
-            )
-        )
-    }
+    NavaSwitchRow(
+        title = label,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        titleStyle = MaterialTheme.typography.bodyMedium,
+        titleColor = colors.inkPrimary
+    )
 }
 
 @Composable

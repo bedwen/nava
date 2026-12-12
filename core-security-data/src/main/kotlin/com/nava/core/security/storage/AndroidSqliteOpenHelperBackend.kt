@@ -265,7 +265,7 @@ class AndroidSqliteOpenHelperBackend(
 
     override fun <T> withTransaction(block: () -> T): T {
         val db = writableDatabase
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         return try {
             val result = block()
             db.setTransactionSuccessful()
