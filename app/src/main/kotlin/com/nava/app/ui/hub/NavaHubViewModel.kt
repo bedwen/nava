@@ -1790,6 +1790,7 @@ class NavaHubViewModel(
             AutomationToolNames.SUMMARIZE_NOTIFICATIONS,
             AutomationToolNames.CREATE_NOTIFICATION_WATCHER,
             AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS,
+            AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
             AutomationToolNames.DAILY_BRIEFING -> ToolTargetIds.NOTIFICATIONS
 
             AutomationToolNames.SCHEDULE_REMINDER,
