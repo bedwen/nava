@@ -446,4 +446,6 @@
     <string name="memory_section_title">HATIRLADIKLARIM</string>
     <string name="memory_section_empty">Henüz bir şey yok. \"... bunu hatırla\" deyin; Nava bunu bu cihazda şifreli olarak saklar.</string>
     <string name="memory_forget">Unut</string>
+    <string name="a11y_state_expanded">Genişletildi</string>
+    <string name="a11y_state_collapsed">Daraltıldı</string>
 </resources>
