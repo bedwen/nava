@@ -1320,6 +1320,7 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_validHmacSealedSetAlarmRule_executesUnattended() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.CLOCK, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
             val ruleId = "rule-morning-alarm"
             h.ruleGrantManager.createPendingRule(
                 ruleId = ruleId,
@@ -1424,6 +1425,7 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_spoofedVaultReadRule_neverRunsUnattendedAndEscalatesWithBiometric() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.VAULT, PermissionProfile.BIOMETRIC_HIGH_SECURITY_PROFILE_ID)
             // Unlock the real NavaVault and store a secret so we prove Vault is NEVER read unattended
             // even when an active session happens to exist.
             val unlockCipher = h.realVault.prepareUnlockCipher()
@@ -1473,6 +1475,8 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_modifyDeleteSendPlaceCallAndNotesDeleteRules_neverRunUnattendedAndEscalate() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.PHONE, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
+            h.profileManager.assignTargetToProfile(ToolTargetIds.NOTES, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
             h.intentGateway.grantedRuntimePermissions.add("android.permission.CALL_PHONE")
             h.noteDao.saveNote(
                 StoredNote(

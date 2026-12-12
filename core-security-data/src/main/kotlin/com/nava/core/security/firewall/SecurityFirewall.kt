@@ -5,6 +5,7 @@ import com.nava.domain.ai.ToolCallAst
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.AuditLogEntry
 import com.nava.domain.security.AuditLogPort
+import com.nava.domain.security.CanonicalToolTargetResolver
 import com.nava.domain.security.CapabilityToken
 import com.nava.domain.security.ConfirmationLevel
 import com.nava.domain.security.DataProvenance
@@ -17,6 +18,7 @@ import com.nava.domain.security.RuleCapabilityGrant
 import com.nava.domain.security.SecurityFirewallPort
 import com.nava.domain.security.SensitiveSlotKind
 import com.nava.domain.security.Tainted
+import com.nava.domain.security.ToolTargetResolverPort
 import com.nava.domain.tool.ToolCategory
 import com.nava.domain.tool.ToolMetadata
 import com.nava.domain.ui.MessageArg
@@ -25,6 +27,7 @@ import com.nava.domain.ui.UserMessage
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 
 /**
  * Deterministic Kotlin-side security enforcement boundary implementing [SecurityFirewallPort].
@@ -43,7 +46,10 @@ class SecurityFirewall(
     private val auditLog: AuditLogPort,
     private val outboundPolicy: OutboundChannelPolicy = OutboundChannelPolicy(),
     private val clockMs: () -> Long = System::currentTimeMillis,
-    private val tokenIdGenerator: () -> String = { UUID.randomUUID().toString() }
+    private val tokenIdGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val targetResolver: ToolTargetResolverPort = CanonicalToolTargetResolver(
+        permissionEvaluator = permissionEvaluator
+    )
 ) : SecurityFirewallPort {
 
     override suspend fun mintToken(
@@ -448,12 +454,101 @@ class SecurityFirewall(
             }
         }
 
-        if (grant.staticActions.any { it.requiresBiometric || isVaultTargetedAction(it) }) {
+        var biometricToolName: String? = null
+        var biometricTargetId: String? = null
+        var promptToolName: String? = null
+        var promptTargetId: String? = null
+
+        for (action in grant.staticActions) {
+            val resolvedTargetId = try {
+                targetResolver.resolveTargetId(action.toolName, action.staticArguments)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }?.takeIf { it.isNotBlank() }
+
+            if (resolvedTargetId == null) {
+                val unknownTarget = CanonicalToolTargetResolver.UNKNOWN_TARGET_ID
+                recordAudit(
+                    timestampEpochMs = nowMs,
+                    toolName = action.toolName,
+                    targetId = unknownTarget,
+                    actionSummary = "Background rule '${grant.ruleId}' denied: could not resolve target for tool '${action.toolName}'",
+                    provenance = DataProvenance.SYSTEM,
+                    decision = DECISION_PERMISSION_DENIED
+                )
+                return FirewallDecision.Denied(
+                    message = UserMessage(
+                        key = MessageKey.ERROR_PERMISSION_DENIED,
+                        args = listOf(
+                            MessageArg.Text(unknownTarget),
+                            MessageArg.Text(action.requiredCapability.name)
+                        )
+                    ),
+                    reasonCode = DECISION_PERMISSION_DENIED
+                )
+            }
+
+            val confirmationLevel = try {
+                permissionEvaluator.evaluateCapability(
+                    targetId = resolvedTargetId,
+                    capability = action.requiredCapability
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                ConfirmationLevel.DISABLED
+            }
+
+            if (confirmationLevel == ConfirmationLevel.DISABLED) {
+                recordAudit(
+                    timestampEpochMs = nowMs,
+                    toolName = action.toolName,
+                    targetId = resolvedTargetId,
+                    actionSummary = "Background rule '${grant.ruleId}' denied: capability ${action.requiredCapability} disabled for target '$resolvedTargetId' (tool '${action.toolName}')",
+                    provenance = DataProvenance.SYSTEM,
+                    decision = DECISION_PERMISSION_DENIED
+                )
+                return FirewallDecision.Denied(
+                    message = UserMessage(
+                        key = MessageKey.ERROR_PERMISSION_DENIED,
+                        args = listOf(
+                            MessageArg.Text(resolvedTargetId),
+                            MessageArg.Text(action.requiredCapability.name)
+                        )
+                    ),
+                    reasonCode = DECISION_PERMISSION_DENIED
+                )
+            }
+
+            if (
+                confirmationLevel == ConfirmationLevel.BIOMETRIC ||
+                action.requiresBiometric ||
+                isVaultTargetedAction(action)
+            ) {
+                if (biometricToolName == null) {
+                    biometricToolName = action.toolName
+                    biometricTargetId = resolvedTargetId
+                }
+            } else if (
+                confirmationLevel == ConfirmationLevel.PROMPT_CARD ||
+                action.requiresInteractiveConfirmation
+            ) {
+                if (promptToolName == null) {
+                    promptToolName = action.toolName
+                    promptTargetId = resolvedTargetId
+                }
+            }
+        }
+
+        if (biometricToolName != null) {
+            val targetId = biometricTargetId ?: grant.ruleId
             recordAudit(
                 timestampEpochMs = nowMs,
-                toolName = auditToolName,
-                targetId = grant.ruleId,
-                actionSummary = "Background rule '${grant.ruleId}' degraded to biometric confirmation",
+                toolName = biometricToolName,
+                targetId = targetId,
+                actionSummary = "Background rule '${grant.ruleId}' degraded to biometric confirmation for target '$targetId' (tool '$biometricToolName')",
                 provenance = DataProvenance.SYSTEM,
                 decision = DECISION_RULE_REQUIRES_BIOMETRIC
             )
@@ -465,12 +560,14 @@ class SecurityFirewall(
             )
         }
 
-        if (grant.requiresInteractiveUpgrade) {
+        if (promptToolName != null || grant.requiresInteractiveUpgrade) {
+            val toolName = promptToolName ?: auditToolName
+            val targetId = promptTargetId ?: grant.ruleId
             recordAudit(
                 timestampEpochMs = nowMs,
-                toolName = auditToolName,
-                targetId = grant.ruleId,
-                actionSummary = "Background rule '${grant.ruleId}' degraded to interactive confirmation card",
+                toolName = toolName,
+                targetId = targetId,
+                actionSummary = "Background rule '${grant.ruleId}' degraded to interactive confirmation card for target '$targetId' (tool '$toolName')",
                 provenance = DataProvenance.SYSTEM,
                 decision = DECISION_RULE_REQUIRES_CONFIRMATION
             )
