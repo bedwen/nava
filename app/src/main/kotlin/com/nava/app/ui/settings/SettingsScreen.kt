@@ -939,7 +939,7 @@ private fun SettingsRadioIndicator(
             .clip(CircleShape)
             .border(
                 width = if (selected) 2.dp else 1.5.dp,
-                color = if (selected) colors.trustNavyTint else colors.borderStone,
+                color = if (selected) colors.trustNavyTint else colors.borderControl,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -1102,7 +1102,7 @@ private fun ConsumerModelRoleRow(
                     checkedTrackColor = colors.trustNavy,
                     uncheckedThumbColor = colors.inkMuted,
                     uncheckedTrackColor = colors.bgLinen,
-                    uncheckedBorderColor = colors.borderStone
+                    uncheckedBorderColor = colors.borderControl
                 )
             )
         } else {

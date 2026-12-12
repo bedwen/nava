@@ -346,7 +346,7 @@ fun OnboardingScreen(
                                             color = if (isSelected) {
                                                 colors.trustNavyTint
                                             } else {
-                                                colors.borderStone
+                                                colors.borderControl
                                             },
                                             shape = CircleShape
                                         ),
@@ -373,7 +373,7 @@ fun OnboardingScreen(
                     OutlinedButton(
                         onClick = { viewModel.navigateBack() },
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, colors.borderStone),
+                        border = BorderStroke(1.dp, colors.borderControl),
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -519,7 +519,7 @@ fun OnboardingScreen(
                 OutlinedButton(
                     onClick = { viewModel.continueInDeterministicMode() },
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colors.borderStone),
+                    border = BorderStroke(1.dp, colors.borderControl),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -647,7 +647,7 @@ private fun onboardingTextFieldColors(colors: NavaExtendedColors) = OutlinedText
     focusedContainerColor = colors.surfaceCard,
     unfocusedContainerColor = colors.bgLinen,
     focusedBorderColor = colors.trustNavyTint,
-    unfocusedBorderColor = colors.borderStone,
+    unfocusedBorderColor = colors.borderControl,
     focusedTextColor = colors.inkPrimary,
     unfocusedTextColor = colors.inkPrimary,
     cursorColor = colors.trustNavyTint

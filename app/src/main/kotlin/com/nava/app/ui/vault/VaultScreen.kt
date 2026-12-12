@@ -294,7 +294,7 @@ fun VaultScreen(
                                 settingsViewModel.lockVault()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, colors.borderStone),
+                            border = BorderStroke(1.dp, colors.borderControl),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = colors.inkPrimary
                             ),
@@ -405,7 +405,7 @@ fun VaultScreen(
                                     checkedTrackColor = colors.trustNavy,
                                     uncheckedThumbColor = colors.inkMuted,
                                     uncheckedTrackColor = colors.bgLinen,
-                                    uncheckedBorderColor = colors.borderStone
+                                    uncheckedBorderColor = colors.borderControl
                                 )
                             )
                         }
@@ -704,7 +704,7 @@ private fun VaultRoutineRow(
                     OutlinedButton(
                         onClick = onPause,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, colors.borderStone),
+                        border = BorderStroke(1.dp, colors.borderControl),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = colors.inkPrimary
                         ),
@@ -804,7 +804,7 @@ private fun NotificationWatchersSection(
                 if (showAddForm) {
                     val fieldColors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.trustNavyTint,
-                        unfocusedBorderColor = colors.borderStone,
+                        unfocusedBorderColor = colors.borderControl,
                         focusedTextColor = colors.inkPrimary,
                         unfocusedTextColor = colors.inkPrimary,
                         focusedContainerColor = colors.bgPaper,
@@ -935,7 +935,7 @@ private fun NotificationWatchersSection(
                                     checkedTrackColor = colors.trustNavy,
                                     uncheckedThumbColor = colors.inkMuted,
                                     uncheckedTrackColor = colors.bgLinen,
-                                    uncheckedBorderColor = colors.borderStone
+                                    uncheckedBorderColor = colors.borderControl
                                 )
                             )
                             TextButton(
@@ -1024,7 +1024,7 @@ private fun MorningBriefingSection(
                             checkedTrackColor = colors.trustNavy,
                             uncheckedThumbColor = colors.inkMuted,
                             uncheckedTrackColor = colors.bgLinen,
-                            uncheckedBorderColor = colors.borderStone
+                            uncheckedBorderColor = colors.borderControl
                         )
                     )
                 }
@@ -1049,7 +1049,7 @@ private fun MorningBriefingSection(
                             OutlinedButton(
                                 onClick = { onAdjustMinutes(-15) },
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, colors.borderStone),
+                                border = BorderStroke(1.dp, colors.borderControl),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
@@ -1067,7 +1067,7 @@ private fun MorningBriefingSection(
                             OutlinedButton(
                                 onClick = { onAdjustMinutes(15) },
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, colors.borderStone),
+                                border = BorderStroke(1.dp, colors.borderControl),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
                                 Text(
@@ -1130,7 +1130,7 @@ private fun MorningBriefingSection(
                                 checkedTrackColor = colors.trustNavy,
                                 uncheckedThumbColor = colors.inkMuted,
                                 uncheckedTrackColor = colors.bgLinen,
-                                uncheckedBorderColor = colors.borderStone
+                                uncheckedBorderColor = colors.borderControl
                             )
                         )
                     }
@@ -1165,7 +1165,7 @@ private fun BriefingSourceRow(
                 checkedTrackColor = colors.trustNavy,
                 uncheckedThumbColor = colors.inkMuted,
                 uncheckedTrackColor = colors.bgLinen,
-                uncheckedBorderColor = colors.borderStone
+                uncheckedBorderColor = colors.borderControl
             )
         )
     }

@@ -570,7 +570,7 @@ fun PermissionProfilesScreen(
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = colors.trustNavyTint,
-                        unfocusedBorderColor = colors.borderStone,
+                        unfocusedBorderColor = colors.borderControl,
                         focusedTextColor = colors.inkPrimary,
                         unfocusedTextColor = colors.inkPrimary,
                         focusedContainerColor = colors.surfaceCard,
@@ -589,7 +589,7 @@ fun PermissionProfilesScreen(
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (state.showOnlyPermittedApps) colors.trustNavy else colors.borderStone
+                        if (state.showOnlyPermittedApps) colors.trustNavy else colors.borderControl
                     ),
                     modifier = Modifier.clickable {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -745,7 +745,7 @@ fun PermissionProfilesScreen(
                                         color = if (notifAllowed) {
                                             colors.verifiedForest.copy(alpha = 0.4f)
                                         } else {
-                                            colors.borderStone
+                                            colors.borderControl
                                         }
                                     ),
                                     modifier = Modifier.clickable {
@@ -1136,7 +1136,7 @@ private fun QuickActionChip(
             )
             .border(
                 width = 1.dp,
-                color = if (isActive) colors.trustNavy else colors.borderStone,
+                color = if (isActive) colors.trustNavy else colors.borderControl,
                 shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
