@@ -311,7 +311,7 @@ fun PermissionProfilesScreen(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = if (isTabSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isTabSelected) colors.trustNavy else colors.inkSecondary,
+                        color = if (isTabSelected) colors.accentOnSurface else colors.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

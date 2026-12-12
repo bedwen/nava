@@ -359,6 +359,14 @@ class FirewallAndExtractorUnitTest {
             nowEpochSec = 14L
         )
         val approvedRule = ruleManager.approveAndSealRule("safe_rule", nowEpochSec = 15L)
+        val defaultDenyRuleDecision = firewall.authorizeRuleExecution(approvedRule)
+        assertTrue(defaultDenyRuleDecision is FirewallDecision.Denied)
+        assertEquals(
+            SecurityFirewall.DECISION_PERMISSION_DENIED,
+            (defaultDenyRuleDecision as FirewallDecision.Denied).reasonCode
+        )
+
+        profileManager.assignTargetToProfile("system.audio_dnd", PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
         assertEquals(FirewallDecision.Authorized, firewall.authorizeRuleExecution(approvedRule))
 
         ruleManager.setGlobalRulesPaused(true)

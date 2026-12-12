@@ -99,6 +99,37 @@ class NotesSearchTool(
                 isSecurityViolation = true
             )
         }
+        if (context.isUnattendedBackground && level.requiresInteractivePrompt) {
+            val requiresBio = level.requiresBiometric
+            val decision = if (requiresBio) DECISION_REQUIRES_BIOMETRIC else DECISION_REQUIRES_CONFIRMATION
+            auditLog.record(
+                AuditLogEntry(
+                    timestampEpochMs = nowMs,
+                    toolName = metadata.name,
+                    targetId = ToolTargetIds.NOTES,
+                    actionSummary = "Notes search requires interactive confirmation in unattended context for ${ToolTargetIds.NOTES}",
+                    provenance = DataProvenance.SYSTEM,
+                    decision = decision
+                )
+            )
+            return ToolResult.ConfirmationRequired(
+                message = UserMessage(
+                    key = if (requiresBio) {
+                        MessageKey.ACTION_BIOMETRIC_REQUIRED
+                    } else {
+                        MessageKey.ACTION_CONFIRMATION_REQUIRED
+                    },
+                    args = listOf(MessageArg.Text(metadata.name))
+                ),
+                pendingToolName = metadata.name,
+                targetId = ToolTargetIds.NOTES,
+                canonicalArguments = arguments.mapValues { (_, tainted) ->
+                    tainted.map { it.asDisplayString() }
+                },
+                requiresBiometric = requiresBio,
+                hasUntrustedHighRiskSlot = false
+            )
+        }
 
         val rawQuery = ToolArgumentReader.getString(arguments, FIELD_QUERY)?.value
             ?: return ToolArgumentReader.invalidArgumentsFailure("query is required")
@@ -190,6 +221,8 @@ class NotesSearchTool(
         private const val SEMANTIC_CANDIDATE_LIMIT: Int = 10
         private const val EXCERPT_PREVIEW_LIMIT: Int = 180
         private const val DECISION_PERMISSION_DENIED: String = "PERMISSION_DENIED"
+        private const val DECISION_REQUIRES_BIOMETRIC: String = "REQUIRES_BIOMETRIC"
+        private const val DECISION_REQUIRES_CONFIRMATION: String = "REQUIRES_CONFIRMATION"
         private const val DECISION_SUCCESS: String = "SUCCESS"
     }
 }

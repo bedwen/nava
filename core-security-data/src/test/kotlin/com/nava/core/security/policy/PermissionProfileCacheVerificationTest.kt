@@ -184,14 +184,15 @@ class PermissionProfileCacheVerificationTest {
         keys.resetCounts()
         storage.resetCounts()
 
-        // First read resolves target 1 (2 decrypts: binding + custom profile) and warms once:
-        // 10 custom profiles + 30 bindings = 40 decrypts => 42 total (O(B + P), no N+1).
+        // First read resolves target 1 (2 direct decrypts: binding + custom profile) and warms once
+        // via two hoisted single-pass scans (1 key lookup for profiles + 1 for bindings = 4 total,
+        // proving O(B + P) single-pass loading with no N+1 per-binding lookups).
         assertEquals("custom_1", cold.getProfileForTarget("pkg:com.app1").id)
         assertEquals(1, storage.listRowsCount(EncryptedTableSchema.TABLE_PERMISSION_PROFILES))
         assertEquals(1, storage.listRowsCount(EncryptedTableSchema.TABLE_PERMISSION_TARGET_BINDINGS))
         assertEquals(
-            "Expected 2 direct decrypts + (10 profiles + 30 bindings) single-pass warm = 42",
-            42,
+            "Expected 2 direct decrypts + 2 hoisted single-pass scans (profiles + bindings) = 4",
+            4,
             keys.dbMasterKeyCalls.get()
         )
 

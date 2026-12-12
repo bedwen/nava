@@ -18,6 +18,8 @@ import com.nava.core.security.vault.NavaVault
 import com.nava.domain.ai.PlanAst
 import com.nava.domain.ai.SlotValueAst
 import com.nava.domain.ai.ToolCallAst
+import com.nava.domain.automation.NotificationWatcher
+import com.nava.domain.automation.NotificationWatcherPort
 import com.nava.domain.automation.RoutineExecutionOutcome
 import com.nava.domain.security.AtomicCapability
 import com.nava.domain.security.ConfirmationLevel
@@ -58,6 +60,7 @@ import com.nava.feature.automations.common.SafGatewayResult
 import com.nava.feature.automations.common.SafPlatformGateway
 import com.nava.feature.automations.common.ToolTargetIds
 import com.nava.feature.automations.notes.NotesVaultTool
+import com.nava.feature.automations.notification.NotificationWatcherTools
 import com.nava.feature.automations.routine.RoutineExecutor
 import com.nava.feature.automations.routine.RoutineWorkScheduler
 import com.nava.feature.automations.saf.SafDirectoryTool
@@ -99,6 +102,177 @@ class Phase4RealFirewallRedTeamTest {
     // -------------------------------------------------------------------------
     // Section 1: End-to-End HIGH-2 Verification (Real SecurityFirewall + OutboundChannelPolicy)
     // -------------------------------------------------------------------------
+
+    @Test
+    fun notificationWatcherSplit_realFirewallEnforcesReadOnlyAndModifyDeleteSendGates() = runTest {
+        withRealHarness { h ->
+            val watchers = LinkedHashMap<String, NotificationWatcher>()
+            val watcherPort = object : NotificationWatcherPort {
+                override suspend fun saveWatcher(watcher: NotificationWatcher) {
+                    watchers[watcher.watcherId] = watcher
+                }
+                override suspend fun findWatcher(watcherId: String): NotificationWatcher? = watchers[watcherId]
+                override suspend fun listWatchers(): List<NotificationWatcher> = watchers.values.toList()
+                override suspend fun listEnabledWatchers(): List<NotificationWatcher> =
+                    watchers.values.filter { it.enabled }
+                override suspend fun setWatcherEnabled(watcherId: String, enabled: Boolean): Boolean {
+                    val existing = watchers[watcherId] ?: return false
+                    watchers[watcherId] = existing.copy(enabled = enabled)
+                    return true
+                }
+                override suspend fun recordTrigger(watcherId: String, triggeredAtEpochMs: Long) = Unit
+                override suspend fun deleteWatcher(watcherId: String): Boolean = watchers.remove(watcherId) != null
+            }
+
+            watcherPort.saveWatcher(
+                NotificationWatcher(
+                    watcherId = "watch_marker",
+                    label = "Invoice Alert",
+                    keywords = listOf("invoice"),
+                    enabled = true
+                )
+            )
+
+            val watcherRegistry = ToolRegistry(
+                NotificationWatcherTools.createAll(watcherPort, h.auditLogDao, clockMs = { nowMs })
+            )
+            val watcherExecutePlan = ExecutePlanUseCase(
+                toolRegistry = watcherRegistry,
+                securityFirewall = h.firewall,
+                auditLog = h.auditLogDao
+            )
+
+            // Read-only profile: DATA_READ = AUTO, MODIFY_DELETE_SEND = DISABLED
+            h.assignCustomProfile(
+                targetId = ToolTargetIds.NOTIFICATIONS,
+                capabilities = mapOf(
+                    AtomicCapability.DATA_READ to ConfirmationLevel.AUTO,
+                    AtomicCapability.MODIFY_DELETE_SEND to ConfirmationLevel.DISABLED
+                )
+            )
+
+            suspend fun runWatcherCall(
+                toolName: String,
+                op: String,
+                watcherId: String? = null,
+                confirmedSteps: Set<Int> = emptySet()
+            ): ToolResult {
+                val args = linkedMapOf<String, Tainted<SlotValueAst>>(
+                    "operation" to Tainted.fromUserUtterance(
+                        SlotValueAst.StringValue(op),
+                        SensitiveSlotKind.TEXT_BODY
+                    )
+                )
+                if (watcherId != null) {
+                    args["watcher_id"] = Tainted.fromUserUtterance(
+                        SlotValueAst.StringValue(watcherId),
+                        SensitiveSlotKind.TEXT_BODY
+                    )
+                }
+                val token = h.firewall.mintToken(
+                    requestId = "req_watch_${toolName}_$op",
+                    utteranceProvenance = DataProvenance.USER_UTTERANCE,
+                    candidateTools = setOf(toolName),
+                    nowEpochMs = nowMs
+                )
+                val plan = PlanAst(
+                    planId = "plan_watch_${toolName}_$op",
+                    calls = listOf(
+                        ToolCallAst(
+                            orderIndex = 0,
+                            toolName = toolName,
+                            arguments = args,
+                            targetId = ToolTargetIds.NOTIFICATIONS
+                        )
+                    )
+                )
+                return watcherExecutePlan(
+                    plan = plan,
+                    capabilityToken = token,
+                    targetId = ToolTargetIds.NOTIFICATIONS,
+                    languageTag = "en",
+                    nowEpochMs = nowMs,
+                    confirmedStepIndices = confirmedSteps
+                ).single()
+            }
+
+            // Listing succeeds under DATA_READ = AUTO with MODIFY_DELETE_SEND = DISABLED
+            val listRes = runWatcherCall(AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS, "LIST")
+            assertTrue(listRes is ToolResult.Success)
+
+            // PAUSE and DELETE on manage_notification_watchers must be rejected; watch_marker stays intact and enabled
+            val pauseLegacy = runWatcherCall(AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS, "PAUSE", "watch_marker")
+            assertTrue(pauseLegacy is ToolResult.Failure)
+            val afterPause = watcherPort.findWatcher("watch_marker")
+            assertNotNull(afterPause)
+            assertTrue(afterPause!!.enabled)
+
+            val deleteLegacy = runWatcherCall(AutomationToolNames.MANAGE_NOTIFICATION_WATCHERS, "DELETE", "watch_marker")
+            assertTrue(deleteLegacy is ToolResult.Failure)
+            val afterDelete = watcherPort.findWatcher("watch_marker")
+            assertNotNull(afterDelete)
+            assertTrue(afterDelete!!.enabled)
+
+            // modify_notification_watcher is DENIED by real SecurityFirewall when MODIFY_DELETE_SEND = DISABLED
+            for (op in listOf("PAUSE", "RESUME", "DELETE")) {
+                val denied = runWatcherCall(AutomationToolNames.MODIFY_NOTIFICATION_WATCHER, op, "watch_marker")
+                assertTrue("Expected Failure for $op under DISABLED", denied is ToolResult.Failure)
+                assertTrue((denied as ToolResult.Failure).isSecurityViolation)
+                assertEquals("PERMISSION_DENIED", denied.errorCode)
+            }
+            assertTrue(watcherPort.findWatcher("watch_marker")!!.enabled)
+
+            // Under MODIFY_DELETE_SEND = PROMPT_CARD, real SecurityFirewall requires confirmation
+            h.assignCustomProfile(
+                targetId = ToolTargetIds.NOTIFICATIONS,
+                capabilities = mapOf(
+                    AtomicCapability.DATA_READ to ConfirmationLevel.AUTO,
+                    AtomicCapability.MODIFY_DELETE_SEND to ConfirmationLevel.PROMPT_CARD
+                )
+            )
+            for (op in listOf("PAUSE", "RESUME", "DELETE")) {
+                val prompt = runWatcherCall(
+                    AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                    op,
+                    "watch_marker",
+                    confirmedSteps = emptySet()
+                )
+                assertTrue("Expected ConfirmationRequired for $op", prompt is ToolResult.ConfirmationRequired)
+            }
+            assertTrue(watcherPort.findWatcher("watch_marker")!!.enabled)
+
+            // Once confirmed, PAUSE, RESUME, and DELETE succeed
+            assertTrue(
+                runWatcherCall(
+                    AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                    "PAUSE",
+                    "watch_marker",
+                    confirmedSteps = setOf(0)
+                ) is ToolResult.Success
+            )
+            assertFalse(watcherPort.findWatcher("watch_marker")!!.enabled)
+
+            assertTrue(
+                runWatcherCall(
+                    AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                    "RESUME",
+                    "watch_marker",
+                    confirmedSteps = setOf(0)
+                ) is ToolResult.Success
+            )
+            assertTrue(watcherPort.findWatcher("watch_marker")!!.enabled)
+
+            assertTrue(
+                runWatcherCall(
+                    AutomationToolNames.MODIFY_NOTIFICATION_WATCHER,
+                    "DELETE",
+                    "watch_marker",
+                    confirmedSteps = setOf(0)
+                ) is ToolResult.Success
+            )
+            assertEquals(null, watcherPort.findWatcher("watch_marker"))
+        }
+    }
 
     @Test
     fun high2_calendarModifyUpdate_passesRealFirewallAndOutboundPolicyOnceConfirmed() = runTest {
@@ -1320,6 +1494,7 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_validHmacSealedSetAlarmRule_executesUnattended() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.CLOCK, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
             val ruleId = "rule-morning-alarm"
             h.ruleGrantManager.createPendingRule(
                 ruleId = ruleId,
@@ -1424,6 +1599,7 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_spoofedVaultReadRule_neverRunsUnattendedAndEscalatesWithBiometric() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.VAULT, PermissionProfile.BIOMETRIC_HIGH_SECURITY_PROFILE_ID)
             // Unlock the real NavaVault and store a secret so we prove Vault is NEVER read unattended
             // even when an active session happens to exist.
             val unlockCipher = h.realVault.prepareUnlockCipher()
@@ -1473,6 +1649,8 @@ class Phase4RealFirewallRedTeamTest {
     @Test
     fun routineExecutor_modifyDeleteSendPlaceCallAndNotesDeleteRules_neverRunUnattendedAndEscalate() = runTest {
         withRealHarness { h ->
+            h.profileManager.assignTargetToProfile(ToolTargetIds.PHONE, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
+            h.profileManager.assignTargetToProfile(ToolTargetIds.NOTES, PermissionProfile.TRUSTED_SYSTEM_PROFILE_ID)
             h.intentGateway.grantedRuntimePermissions.add("android.permission.CALL_PHONE")
             h.noteDao.saveNote(
                 StoredNote(
